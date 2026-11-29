@@ -1,6 +1,9 @@
 // ごはんのドット絵（Issue #23）。PixelAvatar と同じ CSS グリッド方式で、
 // 画像ファイルなしにサーバーレンダリングできる。将来の支給PNG差し替え時も
 // 呼び出し側は <FoodSprite id="..."/> のままでよい。
+// 絵（文字マップ）は src/lib/pets/food-art.ts（3D の箱庭のごはんも同じ絵から起こす）。
+
+import { FOOD_ART } from "@/lib/pets/food-art";
 
 const COLORS: Record<string, string> = {
   k: "var(--ink)", // 極太アウトライン（キャラ素材と同じ作法）
@@ -35,62 +38,13 @@ export const HANDS_SPRITE = [
   "...kkkkkk...",
 ];
 
-const SPRITES: Record<string, string[]> = {
-  onigiri: [
-    ".....kk.....",
-    "....kwwk....",
-    "...kwwwwk...",
-    "...kwwwwk...",
-    "..kwwwwwwk..",
-    "..kwwwwwwk..",
-    ".kwwwwwwwwk.",
-    ".kwwnnnnwwk.",
-    ".kwnnnnnnwk.",
-    ".kkkkkkkkkk.",
-  ],
-  melonpan: [
-    "....kkkk....",
-    "..kkggggkk..",
-    ".kggyggyggk.",
-    ".kgyggyggyk.",
-    ".kggyggyggk.",
-    ".kgyggyggyk.",
-    ".kggyggyggk.",
-    "..kgggggggk.",
-    "...kkkkkk...",
-  ],
-  "coffee-milk": [
-    "....kkkk....",
-    "....krrk....",
-    "....kwwk....",
-    "...kkwwkk...",
-    "..kwwwwwwk..",
-    "..kwcccckw..",
-    "..kwcccckw..",
-    "..kwcccckw..",
-    "..kwwwwwwk..",
-    "...kkkkkk...",
-  ],
-  "gold-omurice": [
-    ".......kpk..",
-    ".......kpk..",
-    ".......k....",
-    "....kkkkk...",
-    "..kkdddddkk.",
-    ".kdddddddddk",
-    ".kddrrrrdddk",
-    ".kdddddddddk",
-    "..kkddoddkk.",
-    "....kkkkk...",
-  ],
-};
 
 export function FoodSprite(props: {
   id: string;
   px?: number;
   label?: string;
 }) {
-  const rows = SPRITES[props.id];
+  const rows = FOOD_ART[props.id];
   const px = props.px ?? 3;
   if (!rows) return null;
   return (

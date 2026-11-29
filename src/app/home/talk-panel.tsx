@@ -47,6 +47,8 @@ export function TalkPanel(props: {
   speciesId: string;
   spriteNormal: string;
   spriteHappy: string;
+  /** 開いたときの第一声（種族の intro）。名前と一緒に出す */
+  greeting: string;
   initialRemaining: number;
   onClose: () => void;
 }) {
@@ -152,9 +154,10 @@ export function TalkPanel(props: {
               width={40}
               height={40}
             />
-            <p className="text-[11.5px] leading-snug text-inksoft">
-              …
-            </p>
+            <div className="min-w-0">
+              <p className="font-pixel text-[10px] tracking-wide text-royal2">{props.petName}</p>
+              <p className="text-[12.5px] leading-snug">{props.greeting}</p>
+            </div>
           </div>
 
           {turns.map((t, i) =>

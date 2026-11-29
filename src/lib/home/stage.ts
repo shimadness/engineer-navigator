@@ -35,6 +35,13 @@ export type StageItem = {
   spot?: "sleep" | "sit" | "top" | "watch" | "front";
   /** 指で動かせる（onDrag が呼ばれる） */
   movable?: boolean;
+  /**
+   * ほかの物（歩き回るキャラなど）について回る。その物の足元から、画面の手前へ front・右へ side（ボクセル）。
+   * 回しても、いつも画面で見て手前・右に来る（ごはんのお皿をペットの前に出すとき）
+   */
+  with?: { id: string; front: number; side?: number };
+  /** いつも画面の正面を向く（回しても向きを変えない） */
+  faceCamera?: boolean;
 };
 
 export type StageLayout = {

@@ -6,8 +6,10 @@
 //   gen:wall:<壁紙のid>:<長さ>         壁（厚み 2・高さ ROOM_WALL_H。x 方向に長い。y 方向の壁は face で回す）
 //   gen:window:<幅>:<カーテン 0|1>      窓（壁に付ける。厚み 1）
 //   gen:shelf:<長さ>                    かざり棚の板（壁に付ける）
+//   gen:food:<id>:<食べた量 0〜3>:<0|1>  もりつけたごはん（src/lib/home/food3d.ts）
 
 import { Vox, type Palette } from "@/lib/stack/vox";
+import { foodVox } from "./food3d";
 
 export const ROOM_WALL_H = 26;
 export const ROOM_FLOOR_H = 2;
@@ -170,5 +172,6 @@ export function genVox(src: string): [Vox, Palette] | null {
   if (kind === "wall") return wallVox(a, Number(b));
   if (kind === "window") return windowVox(Number(a), b === "1");
   if (kind === "shelf") return shelfVox(Number(a));
+  if (kind === "food") return foodVox(a, Number(b), src.split(":")[4] === "1");
   return null;
 }

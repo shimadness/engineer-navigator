@@ -461,7 +461,7 @@ export function DesktopScene(props: {
 
       {/* セリフ窓（シーン幅に収まる折り返し窓。頭上の吹き出しだと切れる） */}
       {bubble && props.visitor && (
-        <PetSpeech name={props.visitor.name} text={bubble} />
+        <PetSpeech name={props.visitor.name} text={bubble} top={8} />
       )}
 
       {/* もりつけたごはん（来客のよこにそっと置かれる） */}
@@ -515,6 +515,7 @@ export function DesktopScene(props: {
             speciesId={props.visitor.speciesId}
             spriteNormal={sp.sprites.normal}
             spriteHappy={sp.sprites.happy ?? sp.sprites.normal}
+            greeting={sp.intro}
             initialRemaining={chatLeft}
             onClose={() => setChatOpen(false)}
           />

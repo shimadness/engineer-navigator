@@ -41,6 +41,7 @@ import { talkRemaining } from "./talk-actions";
 import { PetSprite } from "@/components/pets/pet-sprite";
 import { StageScene, type StageControl, type StageDrag } from "@/components/stage-scene";
 import { fromRoom, livingLayout, livingRoomSize, petId as petStageId } from "@/lib/home/living3d";
+import { foodSrc } from "@/lib/home/food3d";
 
 // 2D / 3D の切り替え（見る人ごとに localStorage に覚える。SSR と読めないときは 3D）
 const VIEW_KEY = "living-view";
@@ -491,6 +492,8 @@ export function LivingScene(props: {
         <PetSpeech
           name={pets.find((p) => p.id === serving.petId)?.name ?? ""}
           text={serving.bubble}
+          // 3D は − ＋ ◀ ▶ の下、2D は「3D で見る」の札の下
+          top={view === "3d" ? 54 : 30}
         />
       )}
 
@@ -563,6 +566,7 @@ export function LivingScene(props: {
           speciesId={chatPet.speciesId}
           spriteNormal={chatSpecies.sprites.normal}
           spriteHappy={chatSpecies.sprites.happy ?? chatSpecies.sprites.normal}
+          greeting={chatSpecies.intro}
           initialRemaining={chatLeft}
           onClose={() => setChatPetId(null)}
         />
@@ -583,11 +587,28 @@ export function LivingScene(props: {
 
   if (view === "3d") {
     const markPet = mark3d && (hearts === mark3d.petId || serving?.petId === mark3d.petId) ? mark3d : null;
+    // もりつけたごはん（3D のお皿）: ペットの足元の手前に、画面の正面を向けて置く
+    const stageLayout = serving?.foodId
+      ? {
+          ...layout3d,
+          items: [
+            ...layout3d.items,
+            {
+              id: "food",
+              src: foodSrc(serving.foodId, serving.eaten, serving.mode === "together"),
+              x: 0,
+              y: 0,
+              with: { id: petStageId(serving.petId), front: serving.mode === "together" ? 14 : 11, side: 2 },
+              faceCamera: true,
+            },
+          ],
+        }
+      : layout3d;
     return (
       <div className="isolate relative h-[360px] w-full select-none overflow-hidden rounded-lg border-[2.5px] border-line8 sm:h-[440px]">
         <StageScene
           ref={stageRef}
-          layout={layout3d}
+          layout={stageLayout}
           className="h-full w-full"
           onActorTap={(id) => {
             if (!id.startsWith("pet:")) return;
@@ -605,16 +626,6 @@ export function LivingScene(props: {
           >
             ♥
           </span>
-        )}
-        {/* もりつけたごはん（ペットの足元） */}
-        {markPet && serving?.foodId && serving.petId === markPet.petId && (
-          <FoodServe
-            foodId={serving.foodId}
-            mode={serving.mode}
-            eaten={serving.eaten}
-            left={`${Math.round(markPet.x + 18)}px`}
-            bottom={`calc(100% - ${Math.round(markPet.y)}px)`}
-          />
         )}
         {overlays}
         {viewToggle}

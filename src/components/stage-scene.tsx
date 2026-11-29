@@ -263,7 +263,9 @@ export function StageScene(props: {
     const obstacles = () =>
       L.items
         .filter((i) => !i.layer && !i.actor && !i.attach && dims(i.id))
-        .map((i) => ({ x: i.x, y: i.y, r: Math.max(dims(i.id)!.w, dims(i.id)!.d) / 2 + 3 }));
+        // ついて回る物（ごはんのお皿）は、今の居場所でよける
+        .map((i) => ({ ...(i.with ? posOf(i.id) : i), r: Math.max(dims(i.id)!.w, dims(i.id)!.d) / 2 + 3 }))
+        .map(({ x, y, r }) => ({ x, y, r }));
     const clear = (x0: number, y0: number, x1: number, y1: number) =>
       obstacles().every((o) => {
         const vx = x1 - x0,
@@ -427,10 +429,21 @@ export function StageScene(props: {
         }
       }
     };
-    const posOf = (id: string) => {
+    const posOf = (id: string): { x: number; y: number; z: number } => {
       const w = walkers.get(id);
       const it = items.get(id);
-      return w ? { x: w.x, y: w.y, z: w.z } : { x: it?.x ?? 0, y: it?.y ?? 0, z: it?.z ?? 0 };
+      if (w) return { x: w.x, y: w.y, z: w.z };
+      if (it?.with && it.with.id !== id && items.has(it.with.id)) {
+        // ついて回る物: 相手の足元から、画面で見て手前・右へ
+        const b = posOf(it.with.id);
+        const a = (dirRef.current * Math.PI * 2) / STACK_STYLE.dirs,
+          s = Math.sin(a),
+          c = Math.cos(a);
+        const f = it.with.front,
+          r = it.with.side ?? 0;
+        return { x: b.x + f * s + r * c, y: b.y + f * c - r * s, z: b.z + (it.z ?? 0) };
+      }
+      return { x: it?.x ?? 0, y: it?.y ?? 0, z: it?.z ?? 0 };
     };
 
     // ---- 拡大率 ----
@@ -509,7 +522,7 @@ export function StageScene(props: {
         const pos = posOf(it.id);
         const w = walkers.get(it.id);
         let st = l.stack;
-        let d = dir + (w ? w.face : (it.face ?? 0));
+        let d = it.faceCamera ? 0 : dir + (w ? w.face : (it.face ?? 0));
         let z = L.groundZ + pos.z;
         if (l.model) {
           const smiling = !still && (smileUntil.get(it.id) ?? 0) > now;
