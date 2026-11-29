@@ -159,7 +159,7 @@ export function StageScene(props: {
     cbRef.current = { onActorTap, onDrag };
   });
   const hasDrag = !!onDrag;
-  const dirRef = useRef(0);
+  const dirRef = useRef(layout.startDir ?? 0);
   const redrawRef = useRef<() => void>(() => {});
   const refitRef = useRef<() => void>(() => {});
   const tapRef = useRef<(x: number, y: number) => void>(() => {});

@@ -157,6 +157,8 @@ export function livingLayout(input: LivingInput): StageLayout {
     ground: `gen:floor:${input.floorId}:${s.w}x${s.d}`,
     groundZ: ROOM_FLOOR_H,
     pitch: 0.55,
+    // 最初は斜め見下ろし（奥の壁が右・横の壁が左）。画面の幅にかかわらず
+    startDir: 1,
     // 縦長の画面では少し上から見下ろして、床を縦に広く使う
     portraitPitch: 0.7,
     centerY: 0.6,

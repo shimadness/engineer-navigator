@@ -190,6 +190,8 @@ export function deskLayout(input: DeskInput): StageLayout {
     ground: `gen:floor:${input.floorId}:${DESK_ROOM.w}x${DESK_ROOM.d}`,
     groundZ: ROOM_FLOOR_H,
     pitch: 0.55,
+    // 最初は斜め見下ろし（机のある奥の壁が左）。画面の幅にかかわらず
+    startDir: 7,
     portraitPitch: 0.7,
     // 壁が高い分、床の中心を少し下げる（PC 幅の正面で壁の上が切れないように）
     centerY: 0.66,
