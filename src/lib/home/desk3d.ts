@@ -11,8 +11,8 @@
 
 import type { StageItem, StageLayout } from "./stage";
 import { ROOM_FLOOR_H } from "./room3d";
-import { DESK_GEOM, X_MAX, X_MIN, ZONES, clampToZones, gadgetWidth, type DeskTier } from "./scene";
-import { DEKA_SIZE, gadgetSprite, type Gadget } from "@/lib/dungeon/content";
+import { DESK_GEOM, X_MAX, X_MIN, ZONES, clampToZones, type DeskTier } from "./scene";
+import { gadgetSprite, type Gadget } from "@/lib/dungeon/content";
 import { petVoxSrc } from "@/lib/stack/assets";
 
 /** デスクの部屋の床（ボクセル）。リビングの「拡張なし」と同じ広さ */
@@ -21,9 +21,10 @@ export const DESK_ROOM = { w: 96, d: 64 } as const;
 export const GADGET_VOX_SCALE = 1.6 * 0.8;
 /** 机の天板の上面の高さ・奥行き */
 export const DESK_H = 14;
-export const DESK_D = 24;
+// 部屋の中で机が主張しすぎないよう、ひとまわり小さめ（2026-11-29 すっきり案 B。もとは 24・40〜58）
+export const DESK_D = 18;
 /** 机の幅（段階ごと。2D でも段階で天板が広がる） */
-export const DESK_W: Record<DeskTier["tier"], number> = { 0: 40, 1: 46, 2: 52, 3: 58 };
+export const DESK_W: Record<DeskTier["tier"], number> = { 0: 34, 1: 38, 2: 42, 3: 46 };
 /** 2D の天板の手前の辺の幅（%）。段階で広がる分は desktop-scene.tsx の deskGrow と同じ */
 const DESK_GROW: Record<DeskTier["tier"], number> = { 0: -6, 1: -3, 2: 0, 3: 3 };
 const desk2dHalf = (tier: DeskTier["tier"]) => (DESK_GEOM.bottomWidth + DESK_GROW[tier]) / 2;
@@ -157,10 +158,8 @@ export function deskLayout(input: DeskInput): StageLayout {
     wall("wall-right", DESK_ROOM.d, hw + 1, 0, 6),
     { id: DESK_ITEM, src: `gen:desk:${input.tier}:${DESK_W[input.tier]}x${DESK_D}`, x: 0, y: deskCY },
   ];
-  // でかいディスプレイ（いちばん幅の広い 1 台）は、来客が乗って休む所（2D と同じ）
-  const perch = input.gadgets
-    .filter((g) => g.category === "dp" && (g.size ?? 1) >= DEKA_SIZE)
-    .sort((a, b) => gadgetWidth(b) - gadgetWidth(a))[0];
+  // 来客は床だけを歩く（3D ではモニターに乗らない。机・モニター・ペットが 1 か所に重なって見づらいため。
+  // 2D の「でかいディスプレイの上でくつろぐ」はそのまま）
   for (const g of input.gadgets) {
     const p = toDeskRoom(g.x, g.y, input.tier);
     items.push({
@@ -171,7 +170,6 @@ export function deskLayout(input: DeskInput): StageLayout {
       z: p.z || undefined,
       attach: p.zone === "wall" ? "wall-back" : undefined,
       on: p.zone === "desk" ? DESK_ITEM : undefined,
-      spot: perch?.id === g.id ? "top" : undefined,
       movable: true,
     });
   }
@@ -184,7 +182,6 @@ export function deskLayout(input: DeskInput): StageLayout {
       shadow: 6,
       actor: true,
       wander: true,
-      home: perch ? gadgetId(perch.id) : undefined,
     });
   return {
     ground: `gen:floor:${input.floorId}:${DESK_ROOM.w}x${DESK_ROOM.d}`,

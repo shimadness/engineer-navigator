@@ -169,13 +169,14 @@ function deskOnce(pieces: DeskPiece[], tier: DeskTier["tier"], rnd: Rng): Record
   const toFloor: DeskPiece[] = [];
 
   // モニタ: 大きい順に、机の幅に入るだけ並べる（入らない分は壁へ）。主役を真ん中に、ほかは交互に横へ。
-  // 主役は真ん中か少し左右に寄せ、列ごと机の中に収める
+  // 主役は真ん中か少し左右に寄せ、列ごと机の中に収める。画面は台より広いので、列の両端は机から 2 ずつはみ出してよい
+  const OVER = 2;
   const monitors = of("monitor").sort((a, b) => voxW(b) - voxW(a));
   const row: DeskPiece[] = [];
   let rowW = 0;
   for (const g of monitors) {
     const w = voxW(g) + (row.length ? 1 : 0);
-    if (rowW + w <= W - 2) {
+    if (rowW + w <= W + OVER * 2) {
       row.push(g);
       rowW += w;
     } else toWall.push(g);
@@ -191,7 +192,7 @@ function deskOnce(pieces: DeskPiece[], tier: DeskTier["tier"], rnd: Rng): Record
   });
   const mainRel = rel.find((r) => r.g === row[0])?.x ?? 0;
   const want = row.length ? pick([0, 0, -W / 8, W / 8], rnd) : 0;
-  const shift = Math.max(-W / 2 + 1, Math.min(W / 2 - 1 - (cursor - 1), want - mainRel));
+  const shift = Math.max(-W / 2 - OVER, Math.min(W / 2 + OVER - (cursor - 1), want - mainRel));
   const mainX = mainRel + shift;
   const left = rel.length ? shift : 0,
     rightEdge = rel.length ? shift + cursor - 1 : 0;

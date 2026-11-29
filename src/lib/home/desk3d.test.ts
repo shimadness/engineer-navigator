@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { DESK_H, DESK_ROOM, DESK_W, DESK_ITEM, deskLayout, fromDeskRoom, gadgetId, toDeskRoom, zoneOfY } from "./desk3d";
+import { DESK_D, DESK_H, DESK_ROOM, DESK_W, DESK_ITEM, deskLayout, fromDeskRoom, gadgetId, toDeskRoom, zoneOfY } from "./desk3d";
 import { genVox } from "./room3d";
 import { ZONES, clampToZones } from "./scene";
 import { project, unproject } from "@/lib/stack/scene";
@@ -20,7 +20,7 @@ describe("3D の箱庭（デスクの部屋）", () => {
 
   it("机の形は段階ごとに起き、天板の上面が DESK_H", () => {
     for (const tier of [0, 1, 2, 3] as const) {
-      const g = genVox(`gen:desk:${tier}:${DESK_W[tier]}x24`);
+      const g = genVox(`gen:desk:${tier}:${DESK_W[tier]}x${DESK_D}`);
       expect(g).toBeTruthy();
       expect(g![0].h).toBe(DESK_H);
       expect(g![0].w).toBe(DESK_W[tier]);
@@ -67,11 +67,13 @@ describe("3D の箱庭（デスクの部屋）", () => {
     const by = new Map(L.items.map((i) => [i.id, i]));
     expect(L.items.filter((i) => i.layer === "wall")).toHaveLength(4);
     expect(by.get(DESK_ITEM)).toBeTruthy();
-    expect(by.get(gadgetId("ultrawide"))).toMatchObject({ on: DESK_ITEM, z: DESK_H, spot: "top", movable: true });
+    expect(by.get(gadgetId("ultrawide"))).toMatchObject({ on: DESK_ITEM, z: DESK_H, movable: true });
     expect(by.get(gadgetId("neon-deploy"))).toMatchObject({ attach: "wall-back" });
     expect(by.get(gadgetId("rack42u"))?.on).toBeUndefined();
-    // でかいディスプレイがあれば、来客はそこで休む
-    expect(by.get("pet:p1")).toMatchObject({ actor: true, wander: true, home: gadgetId("ultrawide") });
+    // 来客は床だけ（でかいディスプレイがあっても乗らない。3D だけ）
+    expect(by.get("pet:p1")).toMatchObject({ actor: true, wander: true });
+    expect(by.get("pet:p1")?.home).toBeUndefined();
+    expect(L.items.some((i) => i.spot)).toBe(false);
     // 来客は机の手前を歩く
     expect(L.walk!.y0).toBeGreaterThan(by.get(DESK_ITEM)!.y);
   });
