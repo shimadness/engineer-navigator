@@ -20,7 +20,7 @@
 
 import { useMemo, useRef, useState, useTransition } from "react";
 import Link from "next/link";
-import { petPet, feedPet, moveFurniture, stowFurniture, type FeedResult } from "./actions";
+import { arrangeFurniture, petPet, feedPet, moveFurniture, stowFurniture, type FeedResult } from "./actions";
 import { PET_SIZE } from "@/lib/home/scene";
 import {
   clampFurniture,
@@ -42,7 +42,8 @@ import { PetSprite } from "@/components/pets/pet-sprite";
 import { StageScene, type StageControl, type StageDrag } from "@/components/stage-scene";
 import { fromRoom, livingLayout, livingRoomSize, petId as petStageId } from "@/lib/home/living3d";
 import { foodSrc } from "@/lib/home/food3d";
-import { ViewToggle, useRoomView } from "./room-view";
+import { ArrangeButtons, ViewToggle, useRoomView } from "./room-view";
+import { autoLiving, type LivingPiece, type Pos } from "@/lib/home/autolayout";
 
 // 2D / 3D の切り替え（見る人ごとに覚える）
 const VIEW_KEY = "living-view";
@@ -227,6 +228,35 @@ export function LivingScene(props: {
   }
 
   const dragZone = dragging ? shopItemById(dragging)?.zone : null;
+
+  // おすすめ配置（🪄）: 押すたびに並べ替えて保存。押す前の並びを積んでおき、↶ で 1 つずつ戻す
+  const [history, setHistory] = useState<Record<string, Pos>[]>([]);
+  function applyLayout(pos: Record<string, Pos>) {
+    const list = furniture.filter((f) => pos[f.itemId]).map((f) => ({ id: f.itemId, ...pos[f.itemId] }));
+    if (!list.length) return;
+    setFurniture((cur) => cur.map((f) => (pos[f.itemId] ? { ...f, ...pos[f.itemId] } : f)));
+    startTransition(async () => {
+      try {
+        await arrangeFurniture(list);
+      } catch {
+        setFurniture(props.furniture);
+      }
+    });
+  }
+  function arrange() {
+    const pieces: LivingPiece[] = furniture.flatMap((f) => {
+      const def = shopItemById(f.itemId);
+      return def && !def.expand ? [{ ...def, x: f.x, y: f.y }] : [];
+    });
+    setHistory((h) => [...h.slice(-19), Object.fromEntries(furniture.map((f) => [f.itemId, { x: f.x, y: f.y }]))]);
+    applyLayout(autoLiving(pieces, props.level, Math.floor(Math.random() * 2 ** 31)));
+  }
+  function undo() {
+    const prev = history.at(-1);
+    if (!prev) return;
+    setHistory((h) => h.slice(0, -1));
+    applyLayout(prev);
+  }
 
   // ---------------------------------------------------------------------
   // おせわ（なでなで / ごはん / 会話）— 従来どおり
@@ -556,7 +586,12 @@ export function LivingScene(props: {
   );
 
   // 2D / 3D の切り替え（左上の小さな札）
-  const viewToggle = <ViewToggle viewKey={VIEW_KEY} view={view} />;
+  const viewToggle = (
+    <>
+      <ViewToggle viewKey={VIEW_KEY} view={view} />
+      {furniture.length > 0 && <ArrangeButtons onArrange={arrange} onUndo={history.length ? undo : undefined} />}
+    </>
+  );
 
 
   if (view === "3d") {

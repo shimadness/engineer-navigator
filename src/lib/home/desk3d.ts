@@ -107,6 +107,27 @@ export function fromDeskRoom(
   return clampToZones(g.category, x, lerp(lo, hi, clamp(unlerp(FY[0], FY[1], floor.y), 0, 1)));
 }
 
+/** 床の段・壁の段の範囲（部屋の座標）。おすすめ配置（autolayout.ts）で使う */
+export const DESK_FLOOR = { x: FX, y: FY } as const;
+export const DESK_WALL_Z = WALL_Z;
+
+/** 部屋の座標 → % の位置（toDeskRoom の逆。段は呼ぶ側が決める）。おすすめ配置で使う */
+export function deskPercent(zone: DeskZone, x: number, y: number, z: number, tier: DeskTier["tier"]) {
+  if (zone === "wall") {
+    const [lo, hi] = ZONES.wall.y;
+    return { x: lerp(X_MIN, X_MAX, unlerp(FX[0], FX[1], x)), y: lerp(lo, hi, clamp(unlerp(WALL_Z[0], WALL_Z[1], z), 0, 1)) };
+  }
+  if (zone === "desk") {
+    const [lo, hi] = ZONES.desk.y;
+    return {
+      x: DESK_GEOM.centerX + clamp(x / (DESK_W[tier] / 2 - 4), -1, 1) * desk2dHalf(tier),
+      y: lerp(lo, hi, clamp(unlerp(DESK_Y0 + 4, DESK_Y1 - 3, y), 0, 1)),
+    };
+  }
+  const [lo, hi] = ZONES.floor.y;
+  return { x: lerp(X_MIN, X_MAX, unlerp(FX[0], FX[1], x)), y: lerp(lo, hi, clamp(unlerp(FY[0], FY[1], y), 0, 1)) };
+}
+
 export type DeskInput = {
   tier: DeskTier["tier"];
   wallpaperId: string;

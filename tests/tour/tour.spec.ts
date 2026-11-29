@@ -251,6 +251,13 @@ tour("myhome", "マイホーム: 表示ともようがえ（壁紙の切替が�
     // 箱庭の枠（回すボタンと「2D で見る」が入っている）
     const room = stages.nth(nth).locator("../..");
     await room.getByRole("button", { name: "右に回す" }).click();
+    // おすすめ配置（🪄）: 飾っている物があるときだけ出る。押すと ↶ が出て、↶ で戻すと消える
+    const wand = room.getByRole("button", { name: "おすすめ配置" });
+    if (await wand.isVisible()) {
+      await wand.click();
+      await room.getByRole("button", { name: "もとに戻す" }).click();
+      await expect(room.getByRole("button", { name: "もとに戻す" })).toBeHidden();
+    }
     await room.getByRole("button", { name: "2D で見る" }).click();
     await expect(stages).toHaveCount(1);
     await page.getByRole("button", { name: "3D で見る" }).click();

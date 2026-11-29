@@ -48,3 +48,22 @@ export function ViewToggle(props: { viewKey: string; view: RoomView }) {
     </button>
   );
 }
+
+/** 左下: おすすめ配置（🪄 押すたびに並べ替える）と、もとに戻す（↶ 押した分だけ 1 つずつ戻る）。
+ *  上の段は 3D の − ＋ ◀ ▶ で埋まる（幅 360px で重なる）ので下に置く。右下は「しまう」 */
+export function ArrangeButtons(props: { onArrange: () => void; onUndo?: () => void }) {
+  const cls =
+    "grid h-8 w-8 place-items-center rounded-md border-2 border-line8 bg-win/90 text-[16px] leading-none text-ink shadow-[0_2px_0_var(--line)] active:translate-y-px active:shadow-none";
+  return (
+    <div className="absolute bottom-1.5 left-1.5 z-[1200] flex gap-1.5">
+      <button type="button" aria-label="おすすめ配置" title="おすすめ配置" onClick={props.onArrange} className={cls}>
+        <span aria-hidden>🪄</span>
+      </button>
+      {props.onUndo && (
+        <button type="button" aria-label="もとに戻す" title="もとに戻す" onClick={props.onUndo} className={`${cls} font-pixel`}>
+          <span aria-hidden>↶</span>
+        </button>
+      )}
+    </div>
+  );
+}

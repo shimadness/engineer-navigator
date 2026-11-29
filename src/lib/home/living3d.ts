@@ -28,8 +28,8 @@ export const livingRoomSize = (level: number): RoomSize =>
 export const furnitureVoxSrc = (itemId: string) => `/stack/furniture/${itemId}.vox`;
 
 // 床の家具が置ける範囲（壁ぎわに少し余白）
-const floorX = (s: RoomSize) => [-s.w / 2 + 8, s.w / 2 - 8] as const;
-const floorY = (s: RoomSize) => [-s.d / 2 + 8, s.d / 2 - 6] as const;
+export const floorX = (s: RoomSize) => [-s.w / 2 + 8, s.w / 2 - 8] as const;
+export const floorY = (s: RoomSize) => [-s.d / 2 + 8, s.d / 2 - 6] as const;
 const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
 const unlerp = (a: number, b: number, v: number) => (v - a) / (b - a);
 const xT = (x: number) => unlerp(LIVING_X_MIN, LIVING_X_MAX, x);

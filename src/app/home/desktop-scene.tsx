@@ -21,7 +21,7 @@ import {
   type DeskTier,
 } from "@/lib/home/scene";
 import { speciesById } from "@/lib/pets/species";
-import { moveGadget, stowGadget, petPet, feedPet } from "./actions";
+import { arrangeGadgets, moveGadget, stowGadget, petPet, feedPet } from "./actions";
 import { CareMenu, type FoodStock } from "./care-menu";
 import { PetSpeech } from "./pet-speech";
 import { FoodServe } from "./food-serve";
@@ -32,7 +32,8 @@ import { PetSprite } from "@/components/pets/pet-sprite";
 import { StageScene, type StageControl, type StageDrag } from "@/components/stage-scene";
 import { deskLayout, fromDeskRoom, visitorId } from "@/lib/home/desk3d";
 import { foodSrc } from "@/lib/home/food3d";
-import { ViewToggle, useRoomView } from "./room-view";
+import { ArrangeButtons, ViewToggle, useRoomView } from "./room-view";
+import { autoDesk, type Pos } from "@/lib/home/autolayout";
 
 const VIEW_KEY = "desk-view";
 
@@ -169,6 +170,33 @@ export function DesktopScene(props: {
       }
     });
   }
+
+  // おすすめ配置（🪄）: 押すたびに並べ替えて保存。押す前の並びを積んでおき、↶ で 1 つずつ戻す
+  const [history, setHistory] = useState<Record<string, Pos>[]>([]);
+  function applyLayout(pos: Record<string, Pos>) {
+    const list = items.filter((g) => pos[g.id]).map((g) => ({ id: g.id, ...pos[g.id] }));
+    if (!list.length) return;
+    setItems((cur) => cur.map((g) => (pos[g.id] ? { ...g, ...pos[g.id] } : g)));
+    start(async () => {
+      try {
+        await arrangeGadgets(list);
+      } catch {
+        setItems(props.gadgets);
+      }
+    });
+  }
+  function arrange() {
+    const before = Object.fromEntries(items.map((g) => [g.id, { x: g.x, y: g.y }]));
+    setHistory((h) => [...h.slice(-19), before]);
+    applyLayout(autoDesk(items, props.desk.tier, Math.floor(Math.random() * 2 ** 31)));
+  }
+  function undo() {
+    const prev = history.at(-1);
+    if (!prev) return;
+    setHistory((h) => h.slice(0, -1));
+    applyLayout(prev);
+  }
+  const arrangeButtons = items.length > 0 && <ArrangeButtons onArrange={arrange} onUndo={history.length ? undo : undefined} />;
 
   // 3D の箱庭でガジェットを引きずる（指の下の点 → % に戻して、2D と同じ保存の流れへ）
   function onStageDrag(d: StageDrag) {
@@ -430,6 +458,7 @@ export function DesktopScene(props: {
         )}
         {overlays}
         <ViewToggle viewKey={VIEW_KEY} view={view} />
+        {arrangeButtons}
       </div>
     );
   }
@@ -652,6 +681,7 @@ export function DesktopScene(props: {
       )}
       {overlays}
       <ViewToggle viewKey={VIEW_KEY} view={view} />
+        {arrangeButtons}
     </div>
   );
 }

@@ -409,3 +409,70 @@ export async function stowFurniture(itemId: string) {
   });
   revalidatePath("/home");
 }
+
+// ---------------------------------------------------------------------------
+// おすすめ配置（🪄）・もとに戻す（↶）: 飾っている物の位置をまとめて保存する。
+// 対象は「今飾っている物」だけ（収納BOXの物は出さない・しまわない）。座標はサーバー側でクランプ。
+// z は奥（y が小さい）から順に振り直す（2D で手前の物が上に描かれる）
+// ---------------------------------------------------------------------------
+
+type Arranged = { id: string; x: number; y: number }[];
+const MAX_ARRANGE = 200;
+
+function checkArranged(list: Arranged) {
+  if (!Array.isArray(list) || list.length > MAX_ARRANGE) throw new Error("不正な配置です");
+  for (const p of list)
+    if (typeof p?.id !== "string" || !Number.isFinite(p.x) || !Number.isFinite(p.y)) throw new Error("不正な座標です");
+}
+
+export async function arrangeGadgets(list: Arranged) {
+  checkArranged(list);
+  const user = await getCurrentUser();
+  const placed = await prisma.ownedGadget.findMany({
+    where: { userId: user.id, deskX: { not: null }, deskY: { not: null } },
+    select: { gadgetId: true },
+  });
+  const placedIds = new Set(placed.map((p) => p.gadgetId));
+  const rows = list.map((p) => {
+    const def = GADGETS.find((g) => g.id === p.id);
+    if (!def || !placedIds.has(p.id)) throw new Error("飾っていないガジェットは並べ替えられません");
+    return { id: p.id, ...clampToZones(def.category, p.x, p.y) };
+  });
+  const base = await nextZ(user.id);
+  rows.sort((a, b) => a.y - b.y);
+  await prisma.$transaction(
+    rows.map((r, i) =>
+      prisma.ownedGadget.update({
+        where: { userId_gadgetId: { userId: user.id, gadgetId: r.id } },
+        data: { deskX: r.x, deskY: r.y, deskZ: base + i },
+      }),
+    ),
+  );
+  revalidatePath("/home");
+}
+
+export async function arrangeFurniture(list: Arranged) {
+  checkArranged(list);
+  const user = await getCurrentUser();
+  const placed = await prisma.purchase.findMany({
+    where: { userId: user.id, livingX: { not: null }, livingY: { not: null } },
+    select: { itemId: true },
+  });
+  const placedIds = new Set(placed.map((p) => p.itemId));
+  const rows = list.map((p) => {
+    const def = shopItemById(p.id);
+    if (!def || def.expand || !placedIds.has(p.id)) throw new Error("飾っていない家具は並べ替えられません");
+    return { id: p.id, ...clampFurniture(def, p.x, p.y) };
+  });
+  const base = await nextLivingZ(user.id);
+  rows.sort((a, b) => a.y - b.y);
+  await prisma.$transaction(
+    rows.map((r, i) =>
+      prisma.purchase.update({
+        where: { userId_itemId: { userId: user.id, itemId: r.id } },
+        data: { livingX: r.x, livingY: r.y, livingZ: base + i },
+      }),
+    ),
+  );
+  revalidatePath("/home");
+}
