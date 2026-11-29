@@ -14,7 +14,8 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { contactSheet } from "./lib/png";
-import { Vox, bake, charMapToVox, parseVox, renderStack, writeVox, type Frame, type Palette } from "../src/lib/stack";
+import { boxExtrude, flatLay, scaleRows, trim, type ProfileAt } from "./lib/extrude";
+import { bake, charMapToVox, type Vox, parseVox, renderStack, writeVox, type Frame, type Palette } from "../src/lib/stack";
 import { SHOP_ITEMS, type ShopItem } from "../src/lib/shop/content";
 
 const ROOT = path.resolve(__dirname, "..");
@@ -39,24 +40,6 @@ const SHOP_HEX: Record<string, string> = {
   t: "#b8d489",
 };
 
-const trim = (rows: string[]) => {
-  const used = rows.filter((r) => /[^.]/.test(r));
-  let l = 99,
-    r = -1;
-  for (const s of used) {
-    l = Math.min(l, s.search(/[^.]/));
-    r = Math.max(r, s.length - 1 - [...s].reverse().join("").search(/[^.]/));
-  }
-  return used.map((s) => s.slice(l, r + 1));
-};
-/** 文字マップを s 倍に（端数は最近傍） */
-const scaleRows = (rows: string[], s: number) => {
-  const W = Math.round(rows[0].length * s),
-    H = Math.round(rows.length * s);
-  return Array.from({ length: H }, (_, y) =>
-    Array.from({ length: W }, (_, x) => rows[Math.min(rows.length - 1, Math.floor(y / s))][Math.min(rows[0].length - 1, Math.floor(x / s))]).join(""),
-  );
-};
 const scaleOf = (item: ShopItem, rows: string[]) => Math.max(1, (item.size * 1.6 * 0.8) / trim(rows)[0].length);
 
 /** 丸いもの（ふっくら押し出す） */
@@ -66,7 +49,7 @@ const ROUND = new Set(["plant", "lamp", "bonsai", "bigplant", "flowervase", "tro
  * 形の手直し: 絵の中の位置（fx = 左 0〜右 1、fi = 上 0〜下 1）と文字から、奥行きのどこにあるか（0 = 奥、1 = 手前）の区間を返す。
  * 奥行きの大きさは幅 × depth
  */
-type Profile = { depth: number; at: (fx: number, fi: number, ch: string) => [number, number][] };
+type Profile = { depth: number; at: ProfileAt };
 const LEGS: [number, number][] = [
   [0, 0.15],
   [0.85, 1],
@@ -106,49 +89,14 @@ function furniture(item: ShopItem): [Vox, Palette] {
     colors[ch] = pal.length;
     pal.push(SHOP_HEX[ch] ?? "#888888");
   }
-  const H = rows.length,
-    W = rows[0].length;
-  if (item.flat) {
-    // ラグ・ざぶとん: 床に寝かせる（絵の上下 → 奥行き）
-    const v = new Vox(W, H, 1);
-    rows.forEach((r, y) => [...r].forEach((ch, x) => ch !== "." && v.set(x, y, 0, colors[ch])));
-    return [v, pal];
-  }
+  const W = rows[0].length;
+  // ラグ・ざぶとん: 床に寝かせる（絵の上下 → 奥行き）
+  if (item.flat) return [flatLay(rows, colors), pal];
   if (ROUND.has(item.id))
     return [charMapToVox(rows, { colors, outline: "\u0000", maxHalf: Math.max(2, Math.round(W / 4)) }), pal];
   const prof = PROFILE[item.id];
   const D = item.zone === "wall" ? 1 : Math.max(3, Math.round(W * (prof?.depth ?? 0.5)));
-  const v = new Vox(W, D, H);
-  // 線（k）は正面だけ。奥は近くの k 以外の色で埋める（横から見て紺の板にならないように）
-  const at = (x: number, i: number) => rows[i]?.[x] ?? ".";
-  const behind = (x: number, i: number) => {
-    for (let r = 1; r < Math.max(W, H); r++)
-      for (const [dx, di] of [
-        [0, -r],
-        [-r, 0],
-        [r, 0],
-        [0, r],
-      ]) {
-        const c = at(x + dx, i + di);
-        if (c !== "." && c !== "k") return c;
-      }
-    return "k";
-  };
-  rows.forEach((r, i) =>
-    [...r].forEach((ch, x) => {
-      if (ch === ".") return;
-      const z = H - 1 - i;
-      const ranges = prof ? prof.at((x + 0.5) / W, (i + 0.5) / H, ch) : [[0, 1] as [number, number]];
-      for (const [a, b] of ranges) {
-        const y0 = Math.round(a * (D - 1)),
-          y1 = Math.round(b * (D - 1));
-        for (let y = y0; y <= y1; y++) v.set(x, y, z, colors[y === y1 || ch !== "k" ? ch : behind(x, i)]);
-        // 正面（一番手前）以外の線は近くの色で埋める
-        if (ch === "k") for (let y = y0; y < y1; y++) v.set(x, y, z, colors[behind(x, i)]);
-      }
-    }),
-  );
-  return [v, pal];
+  return [boxExtrude(rows, colors, D, prof?.at), pal];
 }
 
 mkdirSync(OUT, { recursive: true });

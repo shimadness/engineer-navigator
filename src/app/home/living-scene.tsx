@@ -18,7 +18,7 @@
 // 描画は StageScene。家具は指で引きずって動かし、右下の BOX へ落とすとしまう。ペットは歩き回り、ときどき家具で休む。
 // 「2D で見る」で今までの平面の部屋に切り替えられる（見る人ごとに覚える。データは共通）。
 
-import { useMemo, useRef, useState, useSyncExternalStore, useTransition } from "react";
+import { useMemo, useRef, useState, useTransition } from "react";
 import Link from "next/link";
 import { petPet, feedPet, moveFurniture, stowFurniture, type FeedResult } from "./actions";
 import { PET_SIZE } from "@/lib/home/scene";
@@ -42,29 +42,10 @@ import { PetSprite } from "@/components/pets/pet-sprite";
 import { StageScene, type StageControl, type StageDrag } from "@/components/stage-scene";
 import { fromRoom, livingLayout, livingRoomSize, petId as petStageId } from "@/lib/home/living3d";
 import { foodSrc } from "@/lib/home/food3d";
+import { ViewToggle, useRoomView } from "./room-view";
 
-// 2D / 3D の切り替え（見る人ごとに localStorage に覚える。SSR と読めないときは 3D）
+// 2D / 3D の切り替え（見る人ごとに覚える）
 const VIEW_KEY = "living-view";
-const viewListeners = new Set<() => void>();
-function readView(): "2d" | "3d" {
-  try {
-    return localStorage.getItem(VIEW_KEY) === "2d" ? "2d" : "3d";
-  } catch {
-    return "3d";
-  }
-}
-function writeView(v: "2d" | "3d") {
-  try {
-    localStorage.setItem(VIEW_KEY, v);
-  } catch {
-    // 覚えられなくても、この表示の間は切り替わる
-  }
-  viewListeners.forEach((f) => f());
-}
-const subscribeView = (f: () => void) => {
-  viewListeners.add(f);
-  return () => viewListeners.delete(f);
-};
 
 export type RoomPet = {
   id: string;
@@ -127,7 +108,7 @@ export function LivingScene(props: {
   floorId: string;
 }) {
   const W = props.widthFactor;
-  const view = useSyncExternalStore(subscribeView, readView, () => "3d" as const);
+  const view = useRoomView(VIEW_KEY);
   const stageRef = useRef<StageControl>(null);
   // 3D でハート・ごはんの器を出す位置（ペットの足元の画面の位置。出した時点で決める）
   const [mark3d, setMark3d] = useState<{ petId: string; x: number; y: number; h: number } | null>(null);
@@ -575,15 +556,8 @@ export function LivingScene(props: {
   );
 
   // 2D / 3D の切り替え（左上の小さな札）
-  const viewToggle = (
-    <button
-      type="button"
-      onClick={() => writeView(view === "3d" ? "2d" : "3d")}
-      className="absolute left-1.5 top-1.5 z-[1200] rounded border-2 border-line8 bg-win/90 px-1.5 py-0.5 font-pixel text-[9.5px] tracking-wide text-ink"
-    >
-      {view === "3d" ? "2D で見る" : "3D で見る"}
-    </button>
-  );
+  const viewToggle = <ViewToggle viewKey={VIEW_KEY} view={view} />;
+
 
   if (view === "3d") {
     const markPet = mark3d && (hearts === mark3d.petId || serving?.petId === mark3d.petId) ? mark3d : null;

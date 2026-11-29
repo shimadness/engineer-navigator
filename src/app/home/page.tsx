@@ -144,6 +144,9 @@ export default async function HomePage() {
 
   const wallpaperCss = themeCss(WALLPAPERS, user.homeWallpaper, "cream");
   const floorCss = themeCss(FLOORS, user.homeFloor, "wood");
+  // 3D の壁紙・床（知らない id は既定）
+  const wallpaperId = WALLPAPERS.some((t) => t.id === user.homeWallpaper) ? user.homeWallpaper : "cream";
+  const floorId = FLOORS.some((t) => t.id === user.homeFloor) ? user.homeFloor : "wood";
 
   return (
     <div className="space-y-7">
@@ -164,6 +167,8 @@ export default async function HomePage() {
           desk={desk}
           wallpaperCss={wallpaperCss}
           floorCss={floorCss}
+          wallpaperId={wallpaperId}
+          floorId={floorId}
           visitor={visitor}
           stocks={stocks}
         />
@@ -239,8 +244,8 @@ export default async function HomePage() {
           stocks={stocks}
           widthFactor={livingWidthFactor}
           level={livingLevel}
-          wallpaperId={WALLPAPERS.some((t) => t.id === user.homeWallpaper) ? user.homeWallpaper : "cream"}
-          floorId={FLOORS.some((t) => t.id === user.homeFloor) ? user.homeFloor : "wood"}
+          wallpaperId={wallpaperId}
+          floorId={floorId}
         />
         {/* ===== 収納BOX（しまってある家具） ===== */}
         {storedFurniture.length > 0 && (

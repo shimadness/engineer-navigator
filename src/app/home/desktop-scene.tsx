@@ -4,8 +4,10 @@
 // ドラッグ（Pointer Eventsなのでマウス/タッチ共通）で自由配置、
 // つかんだものは最前面へ。右下の収納BOXに落とすとしまえる。
 // デスクはコレクションから決定的に進化（scene.ts の deskTier）。
+// 3D の箱庭（回せる部屋）がふだんの見え方。左上の「2D で見る」で今までの平面にも切り替えられる（データは共通）。
+// 3D の並べ方は src/lib/home/desk3d.ts、描画は StageScene（リビングと同じ部品）。
 
-import { useRef, useState, useTransition } from "react";
+import { useMemo, useRef, useState, useTransition } from "react";
 import Image from "next/image";
 import type { Gadget, GadgetCategory } from "@/lib/dungeon/content";
 import { DEKA_SIZE, gadgetSprite, RARITY_LABELS } from "@/lib/dungeon/content";
@@ -27,6 +29,12 @@ import { TalkPanel } from "./talk-panel";
 import { talkRemaining } from "./talk-actions";
 import type { ServeMode } from "@/lib/pets/foods";
 import { PetSprite } from "@/components/pets/pet-sprite";
+import { StageScene, type StageControl, type StageDrag } from "@/components/stage-scene";
+import { deskLayout, fromDeskRoom, visitorId } from "@/lib/home/desk3d";
+import { foodSrc } from "@/lib/home/food3d";
+import { ViewToggle, useRoomView } from "./room-view";
+
+const VIEW_KEY = "desk-view";
 
 export type DeskGadget = Gadget & { x: number; y: number; z: number };
 export type DeskVisitor = {
@@ -51,9 +59,16 @@ export function DesktopScene(props: {
   desk: DeskTier;
   wallpaperCss: string;
   floorCss: string;
+  /** 3D の壁紙・床（scene.ts の WALLPAPERS / FLOORS の id） */
+  wallpaperId: string;
+  floorId: string;
   visitor: DeskVisitor | null;
   stocks: FoodStock[];
 }) {
+  const view = useRoomView(VIEW_KEY);
+  const stageRef = useRef<StageControl>(null);
+  // 3D: 来客の足元の画面の位置（ハートを出す所）
+  const [mark3d, setMark3d] = useState<{ x: number; y: number; h: number } | null>(null);
   const boxRef = useRef<HTMLDivElement>(null);
   const sceneRef = useRef<HTMLDivElement>(null);
   const [items, setItems] = useState(props.gadgets);
@@ -100,7 +115,7 @@ export function DesktopScene(props: {
     };
   }
 
-  function inStowBox(e: React.PointerEvent): boolean {
+  function inStowBox(e: { clientX: number; clientY: number }): boolean {
     const b = boxRef.current?.getBoundingClientRect();
     return !!b && e.clientX >= b.left && e.clientX <= b.right && e.clientY >= b.top && e.clientY <= b.bottom;
   }
@@ -129,7 +144,7 @@ export function DesktopScene(props: {
     );
   }
 
-  function onUp(e: React.PointerEvent, id: string) {
+  function onUp(e: { clientX: number; clientY: number }, id: string) {
     if (dragging !== id) return;
     setDragging(null);
     setOverBox(false);
@@ -155,12 +170,39 @@ export function DesktopScene(props: {
     });
   }
 
+  // 3D の箱庭でガジェットを引きずる（指の下の点 → % に戻して、2D と同じ保存の流れへ）
+  function onStageDrag(d: StageDrag) {
+    if (!d.id.startsWith("gad:")) return;
+    const id = d.id.slice(4);
+    if (d.phase === "start") {
+      setDragging(id);
+      return;
+    }
+    if (d.phase === "move") {
+      setOverBox(inStowBox(d));
+      setItems((cur) => cur.map((g) => (g.id === id ? { ...g, ...fromDeskRoom(g, d.at, props.desk.tier) } : g)));
+      return;
+    }
+    onUp(d, id);
+  }
+
+  /** 3D: 来客を立ち止まらせ、足元の画面の位置を覚える（ハートを出す所） */
+  function mark3dFor(holdMs: number) {
+    if (!props.visitor) return;
+    const ctl = stageRef.current;
+    if (!ctl) return;
+    ctl.hold(visitorId(props.visitor.id), holdMs);
+    setMark3d(ctl.screenOf(visitorId(props.visitor.id)));
+  }
+
   // なでなで。メニューを閉じて来客本体にハート＋にっこりを出す。
   // 何回でも撫でられる（また来客をタップすればメニューが開く）。
   function onPetVisitor() {
     if (!props.visitor) return;
     setMenuOpen(false);
     setVisitorHeart(true);
+    stageRef.current?.smile(visitorId(props.visitor.id));
+    mark3dFor(1600);
     setTimeout(() => setVisitorHeart(false), 1600);
     start(async () => {
       try {
@@ -178,6 +220,7 @@ export function DesktopScene(props: {
     setMenuOpen(false);
     const hint = speciesById(props.visitor.speciesId)?.foodHint;
     if (!hint) return;
+    mark3dFor(3600);
     setBubble(hint);
     setTimeout(() => setBubble(null), 3600);
   }
@@ -187,6 +230,7 @@ export function DesktopScene(props: {
   function onFeedVisitor(foodId: string) {
     if (!props.visitor) return;
     setMenuOpen(false);
+    mark3dFor(4500);
     setFeeding({ foodId, mode: "dish", eaten: 0 });
     start(async () => {
       try {
@@ -228,6 +272,37 @@ export function DesktopScene(props: {
     });
   }
 
+  // 3D の箱庭の並べ方（ガジェットを動かすたびに作り直すが、絵は読み直さない）
+  const layout3d = useMemo(
+    () =>
+      deskLayout({
+        tier: props.desk.tier,
+        wallpaperId: props.wallpaperId,
+        floorId: props.floorId,
+        gadgets: items,
+        visitor: props.visitor,
+      }),
+    [props.desk.tier, props.wallpaperId, props.floorId, items, props.visitor],
+  );
+  // もりつけたごはん（3D のお皿）: 来客の足元の手前に、画面の正面を向けて置く
+  const stageLayout =
+    feeding && props.visitor
+      ? {
+          ...layout3d,
+          items: [
+            ...layout3d.items,
+            {
+              id: "food",
+              src: foodSrc(feeding.foodId, feeding.eaten, feeding.mode === "together"),
+              x: 0,
+              y: 0,
+              with: { id: visitorId(props.visitor.id), front: feeding.mode === "together" ? 14 : 11, side: 2 },
+              faceCamera: true,
+            },
+          ],
+        }
+      : layout3d;
+
   const sp = props.visitor ? speciesById(props.visitor.speciesId) : null;
   const deskStyle = DESK_STYLES[props.desk.tier];
   // 進化で天板が広がる（台形の前後の辺を同時に広げる）
@@ -252,6 +327,112 @@ export function DesktopScene(props: {
   // モニタスプライトの上端のおおよその位置（横長モニタは縦横比≒0.35・シーンは16:9）。
   // 少しだけ重ねて「ちょこんと乗っている」足元にする
   const perchTop = perch ? perch.y - gadgetWidth(perch) * 0.33 + 3 : null;
+
+  // 2D と 3D で共通のオーバーレイ（セリフ窓・おせわメニュー・会話・しまう BOX）
+  const overlays = (
+    <>
+      {/* セリフ窓（シーン幅に収まる折り返し窓。頭上の吹き出しだと切れる） */}
+      {bubble && props.visitor && (
+        <PetSpeech name={props.visitor.name} text={bubble} top={view === "3d" ? 54 : 30} />
+      )}
+
+
+      {menuOpen && props.visitor && (
+        <CareMenu
+          petName={props.visitor.name}
+          affection={affection}
+          feedsLeft={feedsLeft}
+          favoriteFoodId={
+            favoriteFound
+              ? (speciesById(props.visitor.speciesId)?.favoriteFoodId ?? null)
+              : null
+          }
+          stocks={stocks}
+          busy={feeding !== null}
+          onPet={onPetVisitor}
+          onTalk={onTalkVisitor}
+          onChat={() => {
+            setMenuOpen(false);
+            start(async () => {
+              try {
+                setChatLeft(await talkRemaining());
+              } catch {
+                setChatLeft(0);
+              }
+              setChatOpen(true);
+            });
+          }}
+          onFeed={onFeedVisitor}
+          onClose={() => setMenuOpen(false)}
+        />
+      )}
+
+      {chatOpen && props.visitor && (() => {
+        const sp = speciesById(props.visitor.speciesId);
+        if (!sp) return null;
+        return (
+          <TalkPanel
+            petId={props.visitor.id}
+            petName={props.visitor.name}
+            speciesId={props.visitor.speciesId}
+            spriteNormal={sp.sprites.normal}
+            spriteHappy={sp.sprites.happy ?? sp.sprites.normal}
+            greeting={sp.intro}
+            initialRemaining={chatLeft}
+            onClose={() => setChatOpen(false)}
+          />
+        );
+      })()}
+
+      {/* 収納BOX（ここへドロップでしまう） */}
+      <div
+        ref={boxRef}
+        className={`absolute bottom-1.5 right-1.5 z-[1200] grid h-[52px] w-[68px] place-items-center rounded-md border-2 border-dashed ${
+          overBox ? "border-pinkhot bg-pinkhot/20" : "border-line8/70 bg-white/40"
+        }`}
+      >
+        <span className="font-pixel text-[9px] tracking-wide text-inksoft">
+          📦 しまう
+        </span>
+      </div>
+
+      {items.length === 0 && !props.visitor && (
+        <p className="absolute inset-x-0 top-[40%] text-center text-[12.5px] text-inksoft">
+          ダンジョンで見つけたガジェットをここに飾れます
+        </p>
+      )}
+    </>
+  );
+
+  if (view === "3d") {
+    const markOn = mark3d && (visitorHeart || feeding) ? mark3d : null;
+    return (
+      <div className="isolate relative h-[360px] w-full select-none overflow-hidden rounded-lg border-[2.5px] border-line8 sm:h-[440px]">
+        <StageScene
+          ref={stageRef}
+          layout={stageLayout}
+          className="h-full w-full"
+          onActorTap={(id) => {
+            if (!props.visitor || id !== visitorId(props.visitor.id)) return;
+            setMenuOpen(true);
+            stageRef.current?.hold(id, 8000);
+          }}
+          onDrag={onStageDrag}
+        />
+        {/* なでたハート（来客の頭の上） */}
+        {markOn && visitorHeart && (
+          <span
+            className="pet-heart pointer-events-none absolute z-[1100] -translate-x-1/2 font-pixel text-[15px] text-pinkhot"
+            style={{ left: markOn.x, top: markOn.y - markOn.h - 6 }}
+          >
+            ♥
+          </span>
+        )}
+        {overlays}
+        <ViewToggle viewKey={VIEW_KEY} view={view} />
+      </div>
+    );
+  }
 
   return (
     <div
@@ -459,11 +640,6 @@ export function DesktopScene(props: {
         </button>
       )}
 
-      {/* セリフ窓（シーン幅に収まる折り返し窓。頭上の吹き出しだと切れる） */}
-      {bubble && props.visitor && (
-        <PetSpeech name={props.visitor.name} text={bubble} top={8} />
-      )}
-
       {/* もりつけたごはん（来客のよこにそっと置かれる） */}
       {feeding && (
         <FoodServe
@@ -474,71 +650,8 @@ export function DesktopScene(props: {
           bottom="14%"
         />
       )}
-
-      {menuOpen && props.visitor && (
-        <CareMenu
-          petName={props.visitor.name}
-          affection={affection}
-          feedsLeft={feedsLeft}
-          favoriteFoodId={
-            favoriteFound
-              ? (speciesById(props.visitor.speciesId)?.favoriteFoodId ?? null)
-              : null
-          }
-          stocks={stocks}
-          busy={feeding !== null}
-          onPet={onPetVisitor}
-          onTalk={onTalkVisitor}
-          onChat={() => {
-            setMenuOpen(false);
-            start(async () => {
-              try {
-                setChatLeft(await talkRemaining());
-              } catch {
-                setChatLeft(0);
-              }
-              setChatOpen(true);
-            });
-          }}
-          onFeed={onFeedVisitor}
-          onClose={() => setMenuOpen(false)}
-        />
-      )}
-
-      {chatOpen && props.visitor && (() => {
-        const sp = speciesById(props.visitor.speciesId);
-        if (!sp) return null;
-        return (
-          <TalkPanel
-            petId={props.visitor.id}
-            petName={props.visitor.name}
-            speciesId={props.visitor.speciesId}
-            spriteNormal={sp.sprites.normal}
-            spriteHappy={sp.sprites.happy ?? sp.sprites.normal}
-            greeting={sp.intro}
-            initialRemaining={chatLeft}
-            onClose={() => setChatOpen(false)}
-          />
-        );
-      })()}
-
-      {/* 収納BOX（ここへドロップでしまう） */}
-      <div
-        ref={boxRef}
-        className={`absolute bottom-1.5 right-1.5 z-[1200] grid h-[52px] w-[68px] place-items-center rounded-md border-2 border-dashed ${
-          overBox ? "border-pinkhot bg-pinkhot/20" : "border-line8/70 bg-white/40"
-        }`}
-      >
-        <span className="font-pixel text-[9px] tracking-wide text-inksoft">
-          📦 しまう
-        </span>
-      </div>
-
-      {items.length === 0 && !props.visitor && (
-        <p className="absolute inset-x-0 top-[40%] text-center text-[12.5px] text-inksoft">
-          ダンジョンで見つけたガジェットをここに飾れます
-        </p>
-      )}
+      {overlays}
+      <ViewToggle viewKey={VIEW_KEY} view={view} />
     </div>
   );
 }

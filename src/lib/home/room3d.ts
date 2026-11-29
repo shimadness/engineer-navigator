@@ -3,10 +3,11 @@
 // 描画部品（StageScene）が "gen:..." の src を見てここで起こす。家具は文字マップから起こした .vox（scripts/gen-furniture-vox.ts）。
 //
 //   gen:floor:<床のid>:<幅>x<奥行き>   床（厚み 2。上の面に模様）
-//   gen:wall:<壁紙のid>:<長さ>         壁（厚み 2・高さ ROOM_WALL_H。x 方向に長い。y 方向の壁は face で回す）
+//   gen:wall:<壁紙のid>:<長さ>[:<高さ>] 壁（厚み 2・高さは省略時 ROOM_WALL_H。x 方向に長い。y 方向の壁は face で回す）
 //   gen:window:<幅>:<カーテン 0|1>      窓（壁に付ける。厚み 1）
 //   gen:shelf:<長さ>                    かざり棚の板（壁に付ける）
 //   gen:food:<id>:<食べた量 0〜3>:<0|1>  もりつけたごはん（src/lib/home/food3d.ts）
+//   gen:desk:<段階 0〜3>:<幅>x<奥行き>   デスクの部屋の机（天板の上面の高さは desk3d.ts の DESK_H）
 
 import { Vox, type Palette } from "@/lib/stack/vox";
 import { foodVox } from "./food3d";
@@ -95,9 +96,8 @@ function floorVox(id: string, W: number, D: number): [Vox, Palette] {
   return [v, pal];
 }
 
-function wallVox(id: string, L: number): [Vox, Palette] {
+function wallVox(id: string, L: number, H = ROOM_WALL_H): [Vox, Palette] {
   const spec = WALL_3D[id] ?? WALL_3D.cream;
-  const H = ROOM_WALL_H;
   const v = new Vox(L, 2, H);
   const pal: Palette = [null, EDGE];
   const col = new Map<string, number>();
@@ -156,6 +156,41 @@ function windowVox(w: number, curtain: boolean): [Vox, Palette] {
   return [v, [null, "#ffffff", "#9fd0f2", "#e5484d", "#f2848b"]];
 }
 
+/** 机の色（段階ごと。2D の desktop-scene.tsx の DESK_STYLES と同じ） */
+const DESK_3D: Record<number, { plate: string; leg: string; rgb?: boolean }> = {
+  0: { plate: "#c9a06a", leg: "#a87f4f" },
+  1: { plate: "#a87f4f", leg: "#7d5a33" },
+  2: { plate: "#3d3d4f", leg: "#23232e" },
+  3: { plate: "#23232e", leg: "#12121a", rgb: true },
+};
+const DESK_TOP_H = 14;
+
+function deskVox(tier: number, W: number, D: number): [Vox, Palette] {
+  const st = DESK_3D[tier] ?? DESK_3D[0];
+  const H = DESK_TOP_H;
+  const v = new Vox(W, D, H);
+  const pal: Palette = [null, st.plate, st.leg, "#e5484d", "#ffd84d", "#2e9e4f", "#004aad", "#f24e9c"];
+  // 天板（厚み 2）
+  v.box(0, 0, H - 2, W - 1, D - 1, H - 1, 1);
+  // 脚: スターター・ウッドは 4 本。昇降デスク以上は左右の T 字の脚（太い柱 + 床の足）
+  if (tier >= 2)
+    for (const x0 of [3, W - 7]) {
+      v.box(x0, Math.floor(D / 2) - 2, 0, x0 + 3, Math.floor(D / 2) + 1, H - 3, 2);
+      v.box(x0, 1, 0, x0 + 3, D - 2, 0, 2);
+    }
+  else
+    for (const [x0, y0] of [
+      [1, 1],
+      [W - 3, 1],
+      [1, D - 3],
+      [W - 3, D - 3],
+    ])
+      v.box(x0, y0, 0, x0 + 1, y0 + 1, H - 3, 2);
+  // 伝説のバトルステーション: 天板の手前のふちが光る（虹色の帯）
+  if (st.rgb) for (let x = 0; x < W; x++) v.set(x, D - 1, H - 2, 3 + (Math.floor(x / 4) % 5));
+  return [v, pal];
+}
+
 function shelfVox(L: number): [Vox, Palette] {
   const v = new Vox(L, 4, 2);
   v.box(0, 0, 0, L - 1, 3, 1, 1);
@@ -169,9 +204,13 @@ export function genVox(src: string): [Vox, Palette] | null {
     const [w, d] = b.split("x").map(Number);
     return floorVox(a, w, d);
   }
-  if (kind === "wall") return wallVox(a, Number(b));
+  if (kind === "wall") return wallVox(a, Number(b), Number(src.split(":")[4]) || ROOM_WALL_H);
   if (kind === "window") return windowVox(Number(a), b === "1");
   if (kind === "shelf") return shelfVox(Number(a));
+  if (kind === "desk") {
+    const [w, d] = b.split("x").map(Number);
+    return deskVox(Number(a), w, d);
+  }
   if (kind === "food") return foodVox(a, Number(b), src.split(":")[4] === "1");
   return null;
 }

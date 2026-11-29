@@ -235,7 +235,7 @@ tour("shop", "おかいもの: 商品が並び、EN不足の商品は買えな�
   await assertHealthy();
 });
 
-tour("myhome", "マイホーム: 表示ともようがえ（壁紙の切替が保存される）", ["/home"], async ({ page, loginAs, assertHealthy }) => {
+tour("myhome", "マイホーム: 表示ともようがえ（壁紙の切替が保存される）・デスクとリビングの 3D / 2D", ["/home"], async ({ page, loginAs, assertHealthy }) => {
   await loginAs("engineer");
   await open(page, "/home");
   await expect(page.getByRole("heading", { name: "マイホーム" })).toBeVisible();
@@ -244,13 +244,18 @@ tour("myhome", "マイホーム: 表示ともようがえ（壁紙の切替が�
   const label = (await candidate.textContent())?.trim() ?? "";
   await candidate.click();
   await expect(page.getByRole("button", { name: new RegExp(label.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")) })).toHaveAttribute("aria-pressed", "true");
-  // リビングは 3D の箱庭（回せる）。「2D で見る」で平面の部屋に切り替わり、戻せる
-  await expect(page.locator("[data-stage-scene]")).toBeVisible();
-  await page.getByRole("button", { name: "右に回す" }).click();
-  await page.getByRole("button", { name: "2D で見る" }).click();
-  await expect(page.locator("[data-stage-scene]")).toHaveCount(0);
-  await page.getByRole("button", { name: "3D で見る" }).click();
-  await expect(page.locator("[data-stage-scene]")).toBeVisible();
+  // デスクとリビングは 3D の箱庭（回せる）。「2D で見る」で平面の部屋に切り替わり、戻せる（部屋ごと）
+  const stages = page.locator("[data-stage-scene]");
+  await expect(stages).toHaveCount(2);
+  for (const nth of [0, 1]) {
+    // 箱庭の枠（回すボタンと「2D で見る」が入っている）
+    const room = stages.nth(nth).locator("../..");
+    await room.getByRole("button", { name: "右に回す" }).click();
+    await room.getByRole("button", { name: "2D で見る" }).click();
+    await expect(stages).toHaveCount(1);
+    await page.getByRole("button", { name: "3D で見る" }).click();
+    await expect(stages).toHaveCount(2);
+  }
   await assertHealthy();
 });
 

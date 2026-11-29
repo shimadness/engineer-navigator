@@ -113,6 +113,8 @@ export type StageDrag = {
   phase: "start" | "move" | "end";
   /** 指の下の床の点（部屋の座標） */
   floor: { x: number; y: number };
+  /** 指の下の、床から高さ z の面の上の点（机の天板の上など） */
+  at: (z: number) => { x: number; y: number };
   clientX: number;
   clientY: number;
 };
@@ -167,7 +169,16 @@ export function StageScene(props: {
   const zoomByRef = useRef<(delta: number) => void>(() => {});
   const panByRef = useRef<(dx: number, dy: number) => void>(() => {});
   const grabRef = useRef<(clientX: number, clientY: number) => string | null>(() => null);
-  const dragToRef = useRef<(clientX: number, clientY: number) => { x: number; y: number }>(() => ({ x: 0, y: 0 }));
+  const dragToRef = useRef<(clientX: number, clientY: number, z?: number) => { x: number; y: number }>(() => ({ x: 0, y: 0 }));
+  /** onDrag に渡す、指の下の点（床と、任意の高さ） */
+  const dragAt = (id: string, phase: StageDrag["phase"], clientX: number, clientY: number): StageDrag => ({
+    id,
+    phase,
+    floor: dragToRef.current(clientX, clientY),
+    at: (z) => dragToRef.current(clientX, clientY, z),
+    clientX,
+    clientY,
+  });
   const walkersRef = useRef(new Map<string, Walker>());
   // 指の動き（横スワイプで回す・寄っているときはドラッグで見回す・2 本指でピンチ・家具を引きずる）
   const pointers = useRef(new Map<number, { x: number; y: number; x0: number; y0: number }>());
@@ -260,25 +271,40 @@ export function StageScene(props: {
     // ---- 歩き回るキャラ（歩く → 家具で休む → また歩く） ----
     const rnd = (a: number, b: number) => a + Math.random() * (b - a);
     const walkers = walkersRef.current;
+    // よける物: 床に置いた物の足元の長方形（少し広げる）。机の上の物・壁の物・床に敷く物はよけない
     const obstacles = () =>
       L.items
-        .filter((i) => !i.layer && !i.actor && !i.attach && dims(i.id))
-        // ついて回る物（ごはんのお皿）は、今の居場所でよける
-        .map((i) => ({ ...(i.with ? posOf(i.id) : i), r: Math.max(dims(i.id)!.w, dims(i.id)!.d) / 2 + 3 }))
-        .map(({ x, y, r }) => ({ x, y, r }));
-    const clear = (x0: number, y0: number, x1: number, y1: number) =>
-      obstacles().every((o) => {
-        const vx = x1 - x0,
-          vy = y1 - y0,
-          len = vx * vx + vy * vy || 1,
-          t = Math.max(0, Math.min(1, ((o.x - x0) * vx + (o.y - y0) * vy) / len));
-        return Math.hypot(x0 + vx * t - o.x, y0 + vy * t - o.y) > o.r;
-      });
+        .filter((i) => !i.layer && !i.actor && !i.attach && !i.on && dims(i.id))
+        .map((i) => {
+          // ついて回る物（ごはんのお皿）は、今の居場所でよける
+          const p = i.with ? posOf(i.id) : i;
+          const st = dims(i.id)!;
+          const side = i.face === 2 || i.face === 6;
+          const hw = (side ? st.d : st.w) / 2 + 3,
+            hd = (side ? st.w : st.d) / 2 + 3;
+          return { x0: p.x - hw, x1: p.x + hw, y0: p.y - hd, y1: p.y + hd };
+        });
+    const clear = (x0: number, y0: number, x1: number, y1: number) => {
+      const os = obstacles();
+      const n = Math.max(1, Math.ceil(Math.hypot(x1 - x0, y1 - y0) / 2));
+      for (let k = 0; k <= n; k++) {
+        const x = x0 + ((x1 - x0) * k) / n,
+          y = y0 + ((y1 - y0) * k) / n;
+        if (os.some((o) => x > o.x0 && x < o.x1 && y > o.y0 && y < o.y1)) return false;
+      }
+      return true;
+    };
     const poseAt = (spotId: string) => {
       const it = items.get(spotId),
         st = dims(spotId);
       if (!it?.spot || !st) return null;
-      return spotPose(it.spot, { x: it.x, y: it.y, w: st.w, d: st.d, h: st.h, flat: it.layer === "floor", onWall: !!it.attach });
+      const p = spotPose(it.spot, { x: it.x, y: it.y, w: st.w, d: st.d, h: st.h, flat: it.layer === "floor", onWall: !!it.attach });
+      // 机の上の物で休むときは、机の高さの分だけ上。歩いて寄る所は、歩ける範囲の中
+      const A = L.walk;
+      const approach = A
+        ? { x: Math.max(A.x0, Math.min(A.x1, p.approach.x)), y: Math.max(A.y0, Math.min(A.y1, p.approach.y)) }
+        : p.approach;
+      return { ...p, z: p.z + (it.attach ? 0 : (it.z ?? 0)), approach };
     };
     const syncWalkers = () => {
       for (const it of L.items) {
@@ -563,13 +589,21 @@ export function StageScene(props: {
         }
       }
       // 家具の上でくつろぐ子は、その家具より手前に描く（同じ奥行きなら後ろに並べる）
+      // 載っている物（机の上のガジェット・そこで休む子）は、載せている物のすぐ後に描く
+      const depthOf = (i: StageItem): number => {
+        const w = walkers.get(i.id);
+        const resting = w?.mode === "rest";
+        const base = resting && w.spot ? items.get(w.spot) : undefined;
+        const host = i.on ?? base?.on;
+        const own = project(at(i), dir, { pitch }).depth + (resting ? 0.5 : 0);
+        if (host && items.has(host)) return project(at(items.get(host)!), dir, { pitch }).depth + 0.01 + own * 1e-4 + (resting ? 1e-3 : 0);
+        return own;
+      };
       const rest = L.items
         .filter((i) => !i.layer && !i.attach)
-        .map((i) => {
-          const a = at(i);
-          return { ...a, y: a.y + (walkers.get(i.id)?.mode === "rest" ? 0.5 : 0) };
-        });
-      for (const { it } of depthOrder(rest, dir, { pitch })) drawOne(it, true);
+        .map((i, k) => ({ it: i, k, d: depthOf(i) }))
+        .sort((a, b) => a.d - b.d || a.k - b.k);
+      for (const { it } of rest) drawOne(it, true);
       // キャラが手前の物に隠れたとき（どの向きでも居場所が分かるように）
       placed.forEach((pl, i) => {
         if (!items.get(pl.item)?.actor) return;
@@ -687,9 +721,9 @@ export function StageScene(props: {
       if (grabRef.current(t.clientX, t.clientY)) e.preventDefault();
     };
     cv.addEventListener("touchstart", onTouchStart, { passive: false });
-    dragToRef.current = (clientX, clientY) => {
+    dragToRef.current = (clientX, clientY, z = 0) => {
       const r = cv.getBoundingClientRect();
-      return unproject((clientX - r.left) / px - ox, (clientY - r.top) / px - oy, dirRef.current, { pitch, z: L.groundZ });
+      return unproject((clientX - r.left) / px - ox, (clientY - r.top) / px - oy, dirRef.current, { pitch, z: L.groundZ + z });
     };
     controlRef.current = {
         smile: (id) => {
@@ -705,7 +739,15 @@ export function StageScene(props: {
           const pos = posOf(id);
           const p = project({ x: pos.x, y: pos.y, z: L.groundZ + pos.z }, dirRef.current, { pitch });
           const pl = placed.find((q) => q.item === id);
-          return { x: (ox + p.x) * px, y: (oy + p.y) * px, h: (pl?.frame.h ?? 16) * px };
+          // 絵の高さは、足元から「色のある一番上の行」まで（絵の上の空きは数えない）
+          let h = 16;
+          if (pl) {
+            const f = pl.frame;
+            let top = 0;
+            while (top < f.h - 1 && !f.px.subarray(top * f.w, (top + 1) * f.w).some((c) => c >>> 24)) top++;
+            h = Math.max(4, oy + p.y - (pl.y0 + top));
+          }
+          return { x: (ox + p.x) * px, y: (oy + p.y) * px, h: h * px };
         },
       };
     let raf = 0;
@@ -750,7 +792,7 @@ export function StageScene(props: {
     const id = grabbing.current;
     if (!id) return false;
     grabbing.current = null;
-    cbRef.current.onDrag?.({ id, phase: "end", floor: dragToRef.current(e.clientX, e.clientY), clientX: e.clientX, clientY: e.clientY });
+    cbRef.current.onDrag?.(dragAt(id, "end", e.clientX, e.clientY));
     return true;
   };
 
@@ -786,7 +828,7 @@ export function StageScene(props: {
           } catch {
             // capture できなくても、キャンバスの上の動きで追える
           }
-          cbRef.current.onDrag?.({ id: g, phase: "start", floor: dragToRef.current(e.clientX, e.clientY), clientX: e.clientX, clientY: e.clientY });
+          cbRef.current.onDrag?.(dragAt(g, "start", e.clientX, e.clientY));
         }}
         onPointerMove={(e) => {
           const p = pointers.current.get(e.pointerId);
@@ -797,7 +839,7 @@ export function StageScene(props: {
           p.y = e.clientY;
           if (grabbing.current) {
             dragged.current = true;
-            cbRef.current.onDrag?.({ id: grabbing.current, phase: "move", floor: dragToRef.current(e.clientX, e.clientY), clientX: e.clientX, clientY: e.clientY });
+            cbRef.current.onDrag?.(dragAt(grabbing.current, "move", e.clientX, e.clientY));
             return;
           }
           if (pointers.current.size === 2 && pinch.current) {

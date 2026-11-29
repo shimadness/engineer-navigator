@@ -42,6 +42,8 @@ export type StageItem = {
   with?: { id: string; front: number; side?: number };
   /** いつも画面の正面を向く（回しても向きを変えない） */
   faceCamera?: boolean;
+  /** その物の上に載っている（机の上のガジェット）。どの向きでも、その物より後に描く */
+  on?: string;
 };
 
 export type StageLayout = {
