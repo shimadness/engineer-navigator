@@ -285,7 +285,9 @@ export function StageScene(props: {
           return { x0: p.x - hw, x1: p.x + hw, y0: p.y - hd, y1: p.y + hd };
         });
     const clear = (x0: number, y0: number, x1: number, y1: number) => {
-      const os = obstacles();
+      // 今いる所が物の中（家具を動かした・おすすめ配置で並べ替えた直後など）なら、その物からは出られるように
+      const inside = (o: { x0: number; x1: number; y0: number; y1: number }) => x0 > o.x0 && x0 < o.x1 && y0 > o.y0 && y0 < o.y1;
+      const os = obstacles().filter((o) => !inside(o));
       const n = Math.max(1, Math.ceil(Math.hypot(x1 - x0, y1 - y0) / 2));
       for (let k = 0; k <= n; k++) {
         const x = x0 + ((x1 - x0) * k) / n,
