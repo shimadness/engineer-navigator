@@ -168,6 +168,8 @@ export function deskLayout(input: DeskInput): StageLayout {
       x: p.x,
       y: p.y,
       z: p.z || undefined,
+      // 壁より上に出ない（上のボタンにかからない）。42U ラック・机の上のラック・壁の高い所の縦置きモニタなど
+      maxH: DESK_WALL_H - p.z,
       attach: p.zone === "wall" ? "wall-back" : undefined,
       on: p.zone === "desk" ? DESK_ITEM : undefined,
       movable: true,

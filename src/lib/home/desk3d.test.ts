@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { DESK_D, DESK_H, DESK_ROOM, DESK_W, DESK_ITEM, deskLayout, fromDeskRoom, gadgetId, toDeskRoom, zoneOfY } from "./desk3d";
+import { DESK_D, DESK_H, DESK_WALL_H, DESK_ROOM, DESK_W, DESK_ITEM, deskLayout, fromDeskRoom, gadgetId, toDeskRoom, zoneOfY } from "./desk3d";
 import { genVox } from "./room3d";
 import { ZONES, clampToZones } from "./scene";
 import { project, unproject } from "@/lib/stack/scene";
@@ -70,6 +70,10 @@ describe("3D の箱庭（デスクの部屋）", () => {
     expect(by.get(gadgetId("ultrawide"))).toMatchObject({ on: DESK_ITEM, z: DESK_H, movable: true });
     expect(by.get(gadgetId("neon-deploy"))).toMatchObject({ attach: "wall-back" });
     expect(by.get(gadgetId("rack42u"))?.on).toBeUndefined();
+    // 壁より上に出ない（床の物は壁の高さまで・壁の物は掛けた高さの分だけ低く）
+    expect(by.get(gadgetId("rack42u"))?.maxH).toBe(DESK_WALL_H);
+    expect(by.get(gadgetId("ultrawide"))?.maxH).toBe(DESK_WALL_H - DESK_H);
+    expect(by.get(gadgetId("neon-deploy"))?.maxH).toBe(DESK_WALL_H - (by.get(gadgetId("neon-deploy"))?.z ?? 0));
     // 来客は床だけ（でかいディスプレイがあっても乗らない。3D だけ）
     expect(by.get("pet:p1")).toMatchObject({ actor: true, wander: true });
     expect(by.get("pet:p1")?.home).toBeUndefined();

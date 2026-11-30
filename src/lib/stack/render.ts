@@ -93,6 +93,64 @@ export function bake(v: Vox, pal: Palette): Stack {
   return { w: v.w, d: v.d, h: v.h, lw, ld, layers, frames: new Map(), rot: new Map() };
 }
 
+/**
+ * 高さが maxH を超える物を、形を保ったまま（幅・奥行き・高さを同じ割合で）縮める。近いボクセルを拾うだけ。
+ * 超えなければそのまま返す（箱庭で、背の高い物が壁より上に出て上のボタンにかからないように）
+ */
+export function shrinkStack(st: Stack, maxH: number): Stack {
+  if (st.h <= maxH || maxH < 1) return st;
+  const k = maxH / st.h;
+  const w = Math.max(1, Math.round(st.w * k)),
+    d = Math.max(1, Math.round(st.d * k)),
+    h = Math.floor(maxH);
+  const lw = w + 2,
+    ld = d + 2;
+  const pick = (i: number, n: number, src: number) => Math.min(src - 1, Math.floor(((i + 0.5) * src) / n));
+  const layers: (Uint32Array | null)[] = [];
+  for (let z = 0; z < h; z++) {
+    const from = st.layers[pick(z, h, st.h)];
+    if (!from) {
+      layers.push(null);
+      continue;
+    }
+    const px = new Uint32Array(lw * ld);
+    let any = false;
+    for (let y = 0; y < d; y++)
+      for (let x = 0; x < w; x++) {
+        const c = from[pick(x, w, st.w) + 1 + (pick(y, d, st.d) + 1) * st.lw];
+        if (!c) continue;
+        px[x + 1 + (y + 1) * lw] = c;
+        any = true;
+      }
+    layers.push(any ? px : null);
+  }
+  return { w, d, h, lw, ld, layers, frames: new Map(), rot: new Map() };
+}
+
+/** 色 #rrggbb の明るさ（相対輝度 0〜1） */
+export function luminance(r: number, g: number, b: number) {
+  const ch = (v: number) => {
+    const c = v / 255;
+    return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+  };
+  return 0.2126 * ch(r) + 0.7152 * ch(g) + 0.0722 * ch(b);
+}
+const contrast = (a: number, b: number) => (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+
+/**
+ * 隠れたキャラのふちの線の色。線の下にある色（明るさ）のうち、線の色より白のほうが見分けやすい所が
+ * 半分を超えたら白（濃い青の家具などの上）。ほかは線の色のまま
+ */
+export function outlineOver(under: number[], line: string, white = "#ffffff") {
+  if (!under.length) return line;
+  const n = parseInt(line.slice(1), 16);
+  const lineL = luminance((n >> 16) & 255, (n >> 8) & 255, n & 255);
+  const whiteL = 1;
+  let dark = 0;
+  for (const l of under) if (contrast(whiteL, l) > contrast(lineL, l)) dark++;
+  return dark * 2 > under.length ? white : line;
+}
+
 /** Scale2x（EPX）：斜めの段差を保ったまま2倍にする */
 export function scale2x(src: Uint32Array, w: number, h: number): Uint32Array {
   const W2 = w * 2,

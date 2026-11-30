@@ -134,6 +134,8 @@ export function livingLayout(input: LivingInput): StageLayout {
       x: p.x,
       y: p.y,
       z: p.z || undefined,
+      // 壁より上に出ない（上のボタンにかからない）。掛け軸などを高い所に掛けたときも
+      maxH: ROOM_WALL_H - p.z,
       layer: def.flat ? "floor" : undefined,
       attach: def.zone === "floor" ? undefined : "wall-back",
       spot: def.petSpot?.kind,

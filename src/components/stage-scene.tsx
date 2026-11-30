@@ -27,6 +27,9 @@ import {
 import {
   parseVox,
   bake,
+  shrinkStack,
+  outlineOver,
+  luminance,
   renderStack,
   modelStack,
   project,
@@ -78,6 +81,17 @@ function loadStack(src: string): Promise<Stack> {
     stacks.set(src, p);
   }
   return p;
+}
+
+// 高さの上限（StageItem.maxH）で縮めた絵。元の絵ごと・上限ごとに 1 回だけ作る
+const fittedCache = new WeakMap<Stack, Map<number, Stack>>();
+function fitted(st: Stack | undefined, maxH?: number) {
+  if (!st || !maxH || st.h <= maxH) return st;
+  let m = fittedCache.get(st);
+  if (!m) fittedCache.set(st, (m = new Map()));
+  let f = m.get(maxH);
+  if (!f) m.set(maxH, (f = shrinkStack(st, maxH)));
+  return f;
 }
 
 /** 読み込んだ絵（id ごと）。並べ方（位置など）は毎コマ layout から読む */
@@ -266,7 +280,7 @@ export function StageScene(props: {
       anim: { from: number; to: number; t0: number } | null = null;
     const smileUntil = new Map<string, number>();
     const t0 = performance.now();
-    const dims = (id: string) => scene.items.get(id)?.stack;
+    const dims = (id: string) => fitted(scene.items.get(id)?.stack, items.get(id)?.maxH);
 
     // ---- 歩き回るキャラ（歩く → 家具で休む → また歩く） ----
     const rnd = (a: number, b: number) => a + Math.random() * (b - a);
@@ -549,7 +563,7 @@ export function StageScene(props: {
         if (!l) return;
         const pos = posOf(it.id);
         const w = walkers.get(it.id);
-        let st = l.stack;
+        let st = fitted(l.stack, it.maxH);
         let d = it.faceCamera ? 0 : dir + (w ? w.face : (it.face ?? 0));
         let z = L.groundZ + pos.z;
         if (l.model) {
@@ -639,7 +653,7 @@ export function StageScene(props: {
       g.fillRect(0, 0, f.w, f.h);
       ctx.drawImage(ghost, x0, y0);
     };
-    // ふちだけ（絵の線の輪 = 体のまわりの 1 ドット）を線の色で
+    // ふちだけ（絵の線の輪 = 体のまわりの 1 ドット）を線の色で。濃い家具（濃い青など）の上では白で
     const drawOutline = (pl: Placed<string>) => {
       const { frame: f, x0, y0 } = pl;
       ghost.width = f.w;
@@ -647,10 +661,19 @@ export function StageScene(props: {
       const g = ghost.getContext("2d");
       if (!g) return;
       const img = g.createImageData(f.w, f.h);
-      for (let i = 0; i < f.solid.length; i++) if (!f.solid[i] && f.px[i] >>> 24) img.data[i * 4 + 3] = SILHOUETTE.edge;
+      const ring: number[] = [];
+      for (let i = 0; i < f.solid.length; i++)
+        if (!f.solid[i] && f.px[i] >>> 24) {
+          img.data[i * 4 + 3] = SILHOUETTE.edge;
+          ring.push(i);
+        }
+      // 線の下に今描いてある色（手前の家具）の明るさ
+      const under: number[] = [];
+      const bg = ctx.getImageData(x0, y0, f.w, f.h).data;
+      for (const i of ring) if (bg[i * 4 + 3]) under.push(luminance(bg[i * 4], bg[i * 4 + 1], bg[i * 4 + 2]));
       g.putImageData(img, 0, 0);
       g.globalCompositeOperation = "source-in";
-      g.fillStyle = line;
+      g.fillStyle = outlineOver(under, line);
       g.fillRect(0, 0, f.w, f.h);
       ctx.drawImage(ghost, x0, y0);
     };
