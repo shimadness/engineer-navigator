@@ -100,7 +100,7 @@ export const ISLAND_3D: Partial<Record<BiomeId, IslandSpec>> = {
   kusahara: {
     top: ["#86d672", "#72c460"],
     pattern: "noise",
-    path: { base: "#f3dcaa", alt: "#e6c994", edge: "#d9b784", foot: "#c9a06a", pattern: "dots" },
+    path: { base: "#f3dcaa", alt: "#e6c994", edge: "#d9b784", foot: "#a97f4f", pattern: "dots" },
     cliff: ["#9a6a45", "#c08a5a", "#8a5a3a"],
     ponds: [{ x: -16, y: -12, r: 10, water: ["#7cc7ff", "#bfe2ff"] }],
     dots: [
