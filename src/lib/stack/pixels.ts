@@ -90,9 +90,44 @@ export function pixelsToCharMap(px: Uint32Array, w: number, h: number, o: { dot?
   return { rows: rows.map((s) => s.slice(left, right + 1)), colors, dot };
 }
 const isDark = ([r, g, b]: RGB) => Math.max(r, g, b) < 60;
+
+/** 輪郭（外の空き、または外に接する黒ふち）にどのドットも触れない色の文字 */
+function innerChars(rows: string[]): Set<string> {
+  const H = rows.length,
+    W = Math.max(...rows.map((r) => r.length));
+  const at = (x: number, r: number) => (r >= 0 && r < H && x >= 0 && x < W ? (rows[r][x] ?? ".") : ".");
+  const out = new Uint8Array((W + 2) * (H + 2));
+  const isOut = (x: number, r: number) => !!out[(r + 1) * (W + 2) + (x + 1)];
+  const q: [number, number][] = [[-1, -1]];
+  while (q.length) {
+    const [x, r] = q.pop() as [number, number];
+    if (x < -1 || r < -1 || x > W || r > H || isOut(x, r) || at(x, r) !== ".") continue;
+    out[(r + 1) * (W + 2) + (x + 1)] = 1;
+    q.push([x + 1, r], [x - 1, r], [x, r + 1], [x, r - 1]);
+  }
+  const rim = (x: number, r: number) =>
+    isOut(x, r) || (at(x, r) === "k" && (isOut(x + 1, r) || isOut(x - 1, r) || isOut(x, r + 1) || isOut(x, r - 1)));
+  const edge = new Set<string>(),
+    all = new Set<string>();
+  for (let r = 0; r < H; r++)
+    for (let x = 0; x < W; x++) {
+      const ch = at(x, r);
+      if (ch === "." || ch === "k") continue;
+      all.add(ch);
+      for (let dr = -1; dr <= 1; dr++) for (let dx = -1; dx <= 1; dx++) if (rim(x + dx, r + dr)) edge.add(ch);
+    }
+  return new Set([...all].filter((ch) => !edge.has(ch)));
+}
 /** 線だけの絵の中を埋める色（淡い灰青） */
 const HOLLOW_BODY = "#e4e8f4";
 const isWhite = ([r, g, b]: RGB) => Math.min(r, g, b) > 225;
+/** 笑顔の口（7）・ほっぺ（6）の色。絵に無くても笑顔で使うので、空けたままにしない（灰色の口になる） */
+function withFaceColors(p: Palette): Palette {
+  p[COLOR.cheek] ??= "#f4a3a8";
+  p[COLOR.mouth] ??= "#c4473f";
+  for (let i = 0; i < p.length; i++) if (p[i] === undefined) p[i] = null;
+  return p;
+}
 
 /** 文字マップ → ボクセルと色。色の番号の約束は vox.ts（4 = 線、5 = 目の光、1 = 体、8 番から体のほかの色） */
 export function charMapImageToVox(img: CharMapImage): { vox: Vox; palette: Palette } {
@@ -129,28 +164,35 @@ export function charMapImageToVox(img: CharMapImage): { vox: Vox; palette: Palet
       [...s].map((ch, x) => (ch === "k" ? "k" : out[(r + 1) * (W + 2) + (x + 1)] ? "." : "a")).join(""),
     );
     const vox = charMapToVox(rows, { colors: { a: COLOR.body, k: COLOR.line }, outline: "\u0000", facePaint: ["k"], fill: COLOR.body });
-    return { vox, palette: [null, HOLLOW_BODY, null, null, img.colors.k ? rgbToHex(img.colors.k) : "#1a1a24"] };
+    return { vox, palette: withFaceColors([null, HOLLOW_BODY, null, null, img.colors.k ? rgbToHex(img.colors.k) : "#1a1a24"]) };
   }
   const colors: Record<string, number> = { k: COLOR.line };
   const palette: Palette = [null, null, null, null, img.colors.k ? rgbToHex(img.colors.k) : "#1a1a24"];
   const facePaint: string[] = [];
+  const inner = innerChars(img.rows);
+  // 白っぽい色は濃淡が何色あっても合わせて数える（白目が 2〜3 色の白で描かれていることがある）
+  let whites = 0;
+  for (const ch of byCount) if (ch !== byCount[0] && isWhite(img.colors[ch])) whites += count.get(ch) ?? 0;
   let next = 8;
   for (const ch of byCount) {
     const rgb = img.colors[ch];
     if (ch === byCount[0]) {
       colors[ch] = COLOR.body;
       palette[COLOR.body] = rgbToHex(rgb);
-    } else if (isWhite(rgb) && (count.get(ch) ?? 0) <= total * 0.15 && palette[COLOR.eyeLight] === undefined) {
-      // 小さい白（目の光・歯など）は顔の塗りとして正面にだけ付ける
+    } else if (isWhite(rgb) && whites <= total * 0.15) {
+      // 小さい白（白目・目の光・歯など）は顔の塗りとして正面にだけ付ける。
+      // 体の奥まで押し出すと、横やうしろから白い筋が見えて目がずれて見える
       colors[ch] = COLOR.eyeLight;
-      palette[COLOR.eyeLight] = rgbToHex(rgb);
+      palette[COLOR.eyeLight] ??= rgbToHex(rgb);
       facePaint.push(ch);
     } else {
       colors[ch] = next;
       palette[next++] = rgbToHex(rgb);
+      // 輪郭に届かない内側の模様（おなか・画面・帽子のマーク）は正面にだけ描く。うしろに透けないように
+      if (inner.has(ch)) facePaint.push(ch);
     }
   }
-  for (let i = 0; i < palette.length; i++) if (palette[i] === undefined) palette[i] = null;
+  withFaceColors(palette);
   const vox = charMapToVox(img.rows, { colors, outline: "k", facePaint });
   return { vox, palette };
 }

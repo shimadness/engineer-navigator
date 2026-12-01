@@ -50,4 +50,37 @@ describe("ドット絵の PNG → 文字マップ", () => {
     for (let i = 0; i < vox.c.length; i++) if (vox.c[i] === COLOR.body) body++;
     expect(body).toBeGreaterThan(10);
   });
+
+  it("白目が濃淡 2 色の白でも、両方とも正面だけに塗る（横・うしろに白い筋が出ない）", () => {
+    // 体の輪郭に接する白目（カエルの目のように頭のはしにある）
+    const rows = ["kkkkkkkk", "kwvggvwk", "kgkggkgk", "kggggggk", "kggggggk", "kkkkkkkk"];
+    const { px, w, h } = blowUp(rows, { ...COLORS, v: [238, 238, 238] }, 8);
+    const { vox } = charMapImageToVox(pixelsToCharMap(px, w, h));
+    const front = (x: number, z: number) => vox.front(x, z);
+    for (let z = 0; z < vox.h; z++)
+      for (let x = 0; x < vox.w; x++)
+        for (let y = 0; y < front(x, z); y++) expect(vox.get(x, y, z), `${x},${y},${z}`).not.toBe(COLOR.eyeLight);
+  });
+
+  it("輪郭に届かない内側の模様（おなか・画面）は正面だけ。うしろからは体の色", () => {
+    const rows = ["kkkkkkkk", "kggggggk", "kgsssggk", "kgsssggk", "kggggggk", "kkkkkkkk"];
+    const { px, w, h } = blowUp(rows, { ...COLORS, s: [90, 160, 230] }, 8);
+    const { vox, palette } = charMapImageToVox(pixelsToCharMap(px, w, h));
+    const sIdx = palette.indexOf("#5aa0e6");
+    expect(sIdx).toBeGreaterThan(0);
+    // うしろ（y = 0 側）から見た一番奥の色に模様は出ない
+    for (let z = 0; z < vox.h; z++)
+      for (let x = 0; x < vox.w; x++) {
+        let y = 0;
+        while (y < vox.d && !vox.get(x, y, z)) y++;
+        if (y < vox.d) expect(vox.get(x, y, z)).not.toBe(sIdx);
+      }
+  });
+
+  it("笑顔の口・ほっぺの色は、絵に無くても決めておく（灰色の口にならない）", () => {
+    const { px, w, h } = blowUp(SLIME, COLORS, 12);
+    const { palette } = charMapImageToVox(pixelsToCharMap(px, w, h));
+    expect(palette[COLOR.mouth]).toMatch(/^#/);
+    expect(palette[COLOR.cheek]).toMatch(/^#/);
+  });
 });

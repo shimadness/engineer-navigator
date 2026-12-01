@@ -151,6 +151,10 @@ export function WalkIsland(props: {
     const done = new Set<string>();
     let leaving = false;
     let lastPetted = propsRef.current.pettedAt;
+    // 吹き出しの高さ: 歩きの上下（一歩ごとの跳ね）は拾わず、島を回るときのゆっくりした動きにだけついていく
+    let footY = -1,
+      headH = 0,
+      narrow = false;
     let nextAmbientAt = performance.now() + AMBIENT_FIRST_MS + Math.random() * 30000;
     const fx: Fx[] = [];
     const still = isStatic();
@@ -181,12 +185,15 @@ export function WalkIsland(props: {
       // 吹き出し・「なでてみる」の位置（ペットについて回る）
       if (pa && boxRef.current) {
         boxRef.current.style.setProperty("--pet-x", `${pa.s.x}px`);
-        boxRef.current.style.setProperty("--pet-y", `${pa.s.y}px`);
+        footY = footY < 0 || Math.abs(pa.s.y - footY) > 40 ? pa.s.y : footY + (pa.s.y - footY) * 0.06;
+        headH = Math.max(headH, pa.s.h); // 一番高いとき（跳ねた頭）にそろえる
+        boxRef.current.style.setProperty("--pet-y", `${Math.round(footY)}px`);
         // 吹き出しが上で切れないよう、頭の位置は上から 92px より上にしない
-        const top = Math.max(92, pa.s.y - pa.s.h);
+        const top = Math.max(92, Math.round(footY - headH));
         boxRef.current.style.setProperty("--pet-top", `${top}px`);
-        // 吹き出しが上の段（◀ ▶）の高さまで来るときは、ボタンの左で折り返す
-        boxRef.current.style.setProperty("--bubble-r", top < 170 ? "100px" : "12px");
+        // 吹き出しが上の段（◀ ▶）の高さまで来るときは、ボタンの左で折り返す（境目で行き来しないよう幅を持たせる）
+        narrow = narrow ? top < 182 : top < 166;
+        boxRef.current.style.setProperty("--bubble-r", narrow ? "100px" : "12px");
       }
       // なでられた: 立ち止まって笑顔＋ハート
       if (p.pettedAt !== lastPetted) {
@@ -294,7 +301,8 @@ export function WalkIsland(props: {
       {/* つぶやき窓（ペットの頭の上に、しっぽ付きで。ペットについて回る。回すボタンより奥） */}
       {m && (
         <div className="pointer-events-none absolute inset-0 z-[1]">
-          <div className="absolute bottom-[calc(100%-var(--pet-top)+10px)] left-[clamp(12px,calc(var(--pet-x)-44px),calc(100%-var(--bubble-r)-12rem))] right-[var(--bubble-r)]">
+          {/* 幅は決めておく（ペットが横に動いても折り返しが変わって吹き出しの高さが跳ねないように） */}
+          <div className="absolute bottom-[calc(100%-var(--pet-top)+10px)] left-[clamp(12px,calc(var(--pet-x)-44px),calc(100%-var(--bubble-r)-var(--bw)))] w-[var(--bw)] [--bw:min(18rem,calc(100%-12px-var(--bubble-r)))]">
             <div
               className={`relative w-fit max-w-full rounded-lg border-[2.5px] px-3 py-1.5 text-[13px] leading-snug shadow-hard-sm ${
                 m.special ? "border-pinkhot bg-quotebg" : "border-line8 bg-win"
