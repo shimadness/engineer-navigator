@@ -164,6 +164,42 @@ describe("目の見つけ方（取り違えない）", () => {
   });
 });
 
+describe("口の見つけ方（目の下・目の幅の中）", () => {
+  // 正面が平らな箱に、目・口を塗る
+  const box = (w: number, h: number) => {
+    const v = new Vox(w, 6, h);
+    v.box(0, 0, 0, w - 1, 5, h - 1, 1);
+    return v;
+  };
+  it("画面のふち（目より広い線）は口にせず、ふちにくっついた中の口だけを口にする", () => {
+    const v = box(13, 13);
+    for (let x = 2; x <= 10; x++) [5, 10].forEach((z) => v.paint(x, z, 4));
+    for (let z = 5; z <= 10; z++) [2, 10].forEach((x) => v.paint(x, z, 4));
+    for (const x of [4, 5, 7, 8]) v.paint(x, 8, 4);
+    for (const x of [5, 6, 7]) v.paint(x, 6, 4);
+    const m = analyze(v, false).mouth;
+    expect(m).not.toBeNull();
+    expect([m?.x0, m?.x1, m?.z0, m?.z1]).toEqual([5, 7, 6, 6]);
+  });
+  it("口の下に続くあごの線は口に入れない", () => {
+    const v = box(19, 19);
+    for (const x0 of [3, 13]) for (let z = 9; z <= 11; z++) for (let x = x0; x <= x0 + 2; x++) v.paint(x, z, x === x0 + 1 && z === 10 ? 5 : 4);
+    for (let x = 6; x <= 11; x++) v.paint(x, 8, 4);
+    for (let x = 7; x <= 10; x++) [7, 6].forEach((z) => v.paint(x, z, 4));
+    for (let x = 6; x <= 13; x++) v.paint(x, 5, 4);
+    const m = analyze(v, false).mouth;
+    expect(m?.z1).toBe(8);
+    expect(m?.z0).toBe(6);
+  });
+  it("白いだけのもの（おなか・歯）は口にしない", () => {
+    const v = box(12, 12);
+    v.paint(3, 7, 4);
+    v.paint(8, 7, 4);
+    for (let z = 3; z <= 5; z++) for (let x = 4; x <= 7; x++) v.paint(x, z, 5);
+    expect(analyze(v, false).mouth).toBeNull();
+  });
+});
+
 describe("顔の面をそろえる", () => {
   it("前に出した分は奥の体の色で埋め、目の色は一番手前の 1 つだけ（横から棒に見えない）", () => {
     const v = new Vox(12, 10, 10);

@@ -1,6 +1,6 @@
 // .vox（またはコードで作ったボクセル）を「元の形」にして、歩き・まばたき・笑顔のコマを作る（純ロジック）。
 // 足 = 2番の色で下のほうにあるボクセル（legs のキャラだけ）。足がなければ、歩くときは縮んだり伸びたりする。
-// 目と口 = 顔の正面に出ている 4/5/7 番のかたまり（上の2つが目、その下が口）。目が1つのキャラは表情を変えない。
+// 目と口 = 顔の正面に出ている 4/5/7 番のかたまり（上の2つが目、口は目の下で目の幅の中）。目が1つのキャラは表情を変えない。
 
 import { Vox, COLOR, isFacePaint, type Palette } from "./vox";
 import { bake, type Stack } from "./render";
@@ -32,10 +32,10 @@ export function analyze(v: Vox, legs = true): FaceInfo {
       if ((c === COLOR.line || c === COLOR.eyeLight || c === COLOR.mouth) && y >= front - 3) cell.add(`${x},${z}`);
     }
   // かたまり（diag = 斜めもつながりとみなすか）
-  const compsOf = (diag: boolean): Comp[] => {
+  const compsOf = (diag: boolean, set: Set<string> = cell): Comp[] => {
     const comps: Comp[] = [],
       seen = new Set<string>();
-    for (const k of cell) {
+    for (const k of set) {
       if (seen.has(k)) continue;
       const cells: [number, number][] = [],
         q = [k];
@@ -48,7 +48,7 @@ export function analyze(v: Vox, legs = true): FaceInfo {
           for (let dz = -1; dz <= 1; dz++) {
             if (!diag && dx && dz) continue;
             const n = `${x + dx},${z + dz}`;
-            if (cell.has(n) && !seen.has(n)) {
+            if (set.has(n) && !seen.has(n)) {
               seen.add(n);
               q.push(n);
             }
@@ -95,15 +95,60 @@ export function analyze(v: Vox, legs = true): FaceInfo {
     if (h4 && h4.score >= 1000) [comps, hit] = [c4, h4];
   }
   const eyes = hit?.eyes ?? null;
-  let mouth: Comp | null = null;
-  if (eyes) {
-    const e = eyes;
-    mouth =
-      comps.find(
-        (c) => !e.includes(c) && c.cz < Math.min(e[0].cz, e[1].cz) && Math.abs(c.cx - v.w / 2) < v.w * 0.25
-      ) ?? null;
+  return { legTop, eyes, mouth: eyes ? mouthOf(eyes) : null };
+
+  /** 口 = 目の下で、目の幅（左の目の左はし〜右の目の右はし）の中にあるもの。
+   *  画面のふち・あごの線のように目より広い線は口にしない（笑うとふち全体が口の色になる） */
+  function mouthOf(e: [Comp, Comp]): Comp | null {
+    const [l, r] = e[0].cx < e[1].cx ? e : [e[1], e[0]];
+    const x0 = l.x0,
+      x1 = r.x1,
+      gap = r.cx - l.cx,
+      mid = (l.cx + r.cx) / 2;
+    const zTop = Math.min(l.z0, r.z0) - 1,
+      zBot = zTop - Math.round(gap);
+    const eyeH = Math.max(l.z1 - l.z0, r.z1 - r.z0) + 1;
+    const mine = new Set(e.flatMap((c) => c.cells.map(([x, z]) => `${x},${z}`)));
+    const area = new Set<string>();
+    for (const k of cell) {
+      const [x, z] = k.split(",").map(Number);
+      if (x >= x0 && x <= x1 && z <= zTop && z >= zBot && !mine.has(k)) area.add(k);
+    }
+    // 目の幅いっぱいに続く行は、ふち・あごの線なので外す
+    for (let z = zBot; z <= zTop; z++) {
+      let full = true;
+      for (let x = x0; x <= x1 && full; x++) full = area.has(`${x},${z}`);
+      if (full) for (let x = x0; x <= x1; x++) area.delete(`${x},${z}`);
+    }
+    // 白だけ（歯・おなか）は口にしない。下のほう（足）も口にしない。目と目のあいだにあるもの
+    const ok = compsOf(true, area).filter(
+      (c) =>
+        c.cells.some(([x, z]) => {
+          const col = v.get(x, v.front(x, z), z);
+          return col === COLOR.line || col === COLOR.mouth;
+        }) &&
+        c.cz >= v.h * 0.2 &&
+        Math.abs(c.cx - mid) < gap / 2,
+    );
+    if (!ok.length) return null;
+    // 一番上（目に近い）もの。同じ高さに並んだかけら（波線の口）はまとめる
+    const top = ok[0];
+    const parts = ok.filter((c) => c.z0 <= top.z1 && c.z1 >= top.z0);
+    const zMax = Math.max(...parts.map((c) => c.z1)),
+      zMin = zMax - Math.max(2, eyeH) + 1; // 口の高さは目くらいまで（下に続くあごの線は入れない）
+    const cells = parts.flatMap((c) => c.cells).filter(([, z]) => z >= zMin);
+    const xs = cells.map((c) => c[0]),
+      zs = cells.map((c) => c[1]);
+    return {
+      cells,
+      x0: Math.min(...xs),
+      x1: Math.max(...xs),
+      z0: Math.min(...zs),
+      z1: Math.max(...zs),
+      cx: xs.reduce((a, b) => a + b, 0) / xs.length,
+      cz: zs.reduce((a, b) => a + b, 0) / zs.length,
+    };
   }
-  return { legTop, eyes, mouth };
 }
 
 /** 顔の範囲（目・口・ほっぺ）を1枚の平らな面にそろえる。丸い面のままだと列ごとに高さがずれて目が崩れる */
