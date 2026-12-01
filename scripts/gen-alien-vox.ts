@@ -1,12 +1,13 @@
 // 宇宙人20種の 3D の叩き台（.vox）を、2Dの文字マップ（scripts/gen-aliens.py が原本）から起こす。
 //   npx tsx scripts/gen-alien-vox.ts          → public/aliens/vox/alien-NN.vox と一覧シート docs/design/aliens-3d-sheet.png
 //   npx tsx scripts/gen-alien-vox.ts --sheet  → .vox は書き換えず、今の .vox から一覧シートだけ作り直す
-// 一度作ったあとは .vox が原本（MagicaVoxel で直す）。--sheet 以外で再実行すると手直しが上書きされるので注意。
+// 一度作ったあとは .vox が原本（MagicaVoxel で直す）。手で直したら src/lib/stack/assets.ts の HAND_MADE_VOX に足す（再実行で上書きしない）。
 
 import { execFileSync } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync, existsSync } from "node:fs";
 import path from "node:path";
 import { contactSheet } from "./lib/png";
+import { HAND_MADE_VOX } from "../src/lib/stack/assets";
 import {
   charMapToVox,
   writeVox,
@@ -48,12 +49,14 @@ mkdirSync(OUT, { recursive: true });
 const frames: Frame[][] = [];
 for (const ch of data.chars) {
   const file = path.join(OUT, `alien-${ch.id}.vox`);
-  if (!sheetOnly || !existsSync(file)) {
+  if ((!sheetOnly || !existsSync(file)) && !HAND_MADE_VOX.has(`/aliens/vox/alien-${ch.id}.vox`)) {
     const vox = charMapToVox(ch.rows, {
       colors: { b: 1, s: 2, y: 3, k: 4, w: 5, p: 6, m: 7 },
       outline: "k",
       facePaint: ["w", "p", "m"],
       fill: 1,
+      innerPaint: true,
+      innerExclude: ["b"],
     });
     flattenFace(vox, analyze(vox, false));
     writeFileSync(file, writeVox(vox, alienPalette(ch.body, ch.sub, data.common)));

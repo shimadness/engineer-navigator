@@ -91,32 +91,15 @@ export function pixelsToCharMap(px: Uint32Array, w: number, h: number, o: { dot?
 }
 const isDark = ([r, g, b]: RGB) => Math.max(r, g, b) < 60;
 
-/** 輪郭（外の空き、または外に接する黒ふち）にどのドットも触れない色の文字 */
-function innerChars(rows: string[]): Set<string> {
-  const H = rows.length,
-    W = Math.max(...rows.map((r) => r.length));
-  const at = (x: number, r: number) => (r >= 0 && r < H && x >= 0 && x < W ? (rows[r][x] ?? ".") : ".");
-  const out = new Uint8Array((W + 2) * (H + 2));
-  const isOut = (x: number, r: number) => !!out[(r + 1) * (W + 2) + (x + 1)];
-  const q: [number, number][] = [[-1, -1]];
-  while (q.length) {
-    const [x, r] = q.pop() as [number, number];
-    if (x < -1 || r < -1 || x > W || r > H || isOut(x, r) || at(x, r) !== ".") continue;
-    out[(r + 1) * (W + 2) + (x + 1)] = 1;
-    q.push([x + 1, r], [x - 1, r], [x, r + 1], [x, r - 1]);
-  }
-  const rim = (x: number, r: number) =>
-    isOut(x, r) || (at(x, r) === "k" && (isOut(x + 1, r) || isOut(x - 1, r) || isOut(x, r + 1) || isOut(x, r - 1)));
-  const edge = new Set<string>(),
-    all = new Set<string>();
-  for (let r = 0; r < H; r++)
-    for (let x = 0; x < W; x++) {
-      const ch = at(x, r);
-      if (ch === "." || ch === "k") continue;
-      all.add(ch);
-      for (let dr = -1; dr <= 1; dr++) for (let dx = -1; dx <= 1; dx++) if (rim(x + dx, r + dr)) edge.add(ch);
-    }
-  return new Set([...all].filter((ch) => !edge.has(ch)));
+/** 近い色（陰影の段）を同じ仲間にまとめる（単連結。RGB の距離が SHADE_NEAR 以下ならつなぐ） */
+const SHADE_NEAR = 64;
+function colorGroups(colors: Record<string, RGB>): (ch: string) => string {
+  const chars = Object.keys(colors),
+    parent = new Map(chars.map((c) => [c, c]));
+  const find = (c: string): string => (parent.get(c) === c ? c : find(parent.get(c) as string));
+  const dist = (a: RGB, b: RGB) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+  for (const a of chars) for (const b of chars) if (a < b && dist(colors[a], colors[b]) <= SHADE_NEAR) parent.set(find(a), find(b));
+  return (ch) => (parent.has(ch) ? find(ch) : ch);
 }
 /** 線だけの絵の中を埋める色（淡い灰青） */
 const HOLLOW_BODY = "#e4e8f4";
@@ -169,7 +152,6 @@ export function charMapImageToVox(img: CharMapImage): { vox: Vox; palette: Palet
   const colors: Record<string, number> = { k: COLOR.line };
   const palette: Palette = [null, null, null, null, img.colors.k ? rgbToHex(img.colors.k) : "#1a1a24"];
   const facePaint: string[] = [];
-  const inner = innerChars(img.rows);
   // 白っぽい色は濃淡が何色あっても合わせて数える（白目が 2〜3 色の白で描かれていることがある）
   let whites = 0;
   for (const ch of byCount) if (ch !== byCount[0] && isWhite(img.colors[ch])) whites += count.get(ch) ?? 0;
@@ -188,11 +170,20 @@ export function charMapImageToVox(img: CharMapImage): { vox: Vox; palette: Palet
     } else {
       colors[ch] = next;
       palette[next++] = rgbToHex(rgb);
-      // 輪郭に届かない内側の模様（おなか・画面・帽子のマーク）は正面にだけ描く。うしろに透けないように
-      if (inner.has(ch)) facePaint.push(ch);
     }
   }
   withFaceColors(palette);
-  const vox = charMapToVox(img.rows, { colors, outline: "k", facePaint });
+  // 輪郭に届かない内側の模様（おなか・画面・口のまわり・本のラベル）は、かたまりごとに正面にだけ描く。うしろに透けないように。
+  // 体の陰影（近い色の点描）は 1 つの仲間にまとめるので、輪郭まで続いていて押し出しのまま（うしろも同じ陰影）。
+  // 輪郭の近くでも小さなかたまり（頭のはしの白目・ほっぺ）は正面だけ
+  const vox = charMapToVox(img.rows, {
+    colors,
+    outline: "k",
+    facePaint,
+    innerPaint: true,
+    innerExclude: [byCount[0]],
+    innerGroup: colorGroups(img.colors),
+    smallPaint: { max: Math.max(6, Math.round(total * 0.04)), on: byCount[0] },
+  });
   return { vox, palette };
 }

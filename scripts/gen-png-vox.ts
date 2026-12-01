@@ -2,7 +2,7 @@
 //   npx tsx scripts/gen-png-vox.ts                 → まだ .vox が無いペット・敵だけ起こし、一覧シートを作り直す
 //   npx tsx scripts/gen-png-vox.ts pets            → ペットだけ（enemies で敵だけ）
 //   npx tsx scripts/gen-png-vox.ts kiwi-slime      → その 1 体だけ（ペットの種族 ID か敵の ID）
-//   npx tsx scripts/gen-png-vox.ts --force <id>    → 起こし直す（MagicaVoxel の手直しが上書きされるので注意）
+//   npx tsx scripts/gen-png-vox.ts --force <id>    → 起こし直す（assets.ts の HAND_MADE_VOX にある手直し済みは飛ばす）
 //
 // 置き場所: ペットは PNG の隣 public/pets/<id>/model.vox、敵は public/dungeon/vox/<id>.vox。
 // 一度作ったあとは .vox が原本（MagicaVoxel で直す）。新しいペットの PNG が届いたら、
@@ -23,7 +23,7 @@ import {
   type Frame,
 } from "../src/lib/stack";
 import { PET_SPECIES } from "../src/lib/pets/species";
-import { petVoxSrc, enemyVoxSrc } from "../src/lib/stack/assets";
+import { petVoxSrc, enemyVoxSrc, HAND_MADE_VOX } from "../src/lib/stack/assets";
 
 const ROOT = path.resolve(__dirname, "..");
 const PUB = path.join(ROOT, "public");
@@ -54,6 +54,10 @@ if (!picked.length) throw new Error(`見つからない: ${only}`);
 for (const j of picked) {
   const file = path.join(PUB, j.vox);
   if (existsSync(file) && !force) continue;
+  if (HAND_MADE_VOX.has(j.vox)) {
+    console.log(`${j.vox}  手直し済みなので起こし直さない（assets.ts の HAND_MADE_VOX）`);
+    continue;
+  }
   const { px, w, h } = decodePng(readFileSync(path.join(PUB, j.png)));
   const img = pixelsToCharMap(px, w, h);
   const { vox, palette } = charMapImageToVox(img);

@@ -5,6 +5,7 @@ import {
   parseVox,
   charMapToVox,
   analyze,
+  flattenFace,
   animate,
   prepareModel,
   modelStack,
@@ -133,5 +134,75 @@ describe("正面の顔パーツ", () => {
       best = Math.max(best, n);
     }
     expect(best).toBe(4);
+  });
+});
+
+describe("目の見つけ方（取り違えない）", () => {
+  // 帽子に白い水玉 2 つ、その下に黒目入りの目 2 つ（きのこの宇宙人の形）
+  const rows = [
+    "..kkkkkkkkkkkk..",
+    ".kssswsssswsssk.",
+    "kkkkkkkkkkkkkkkk",
+    "kbbbbbbbbbbbbbbk",
+    "kbkkkbbbbbbkkkbk",
+    "kbkwkbbbbbbkwkbk",
+    "kbkkkbbbbbbkkkbk",
+    "kbbbbbbkkbbbbbbk",
+    "kbbbbbbbbbbbbbbk",
+    ".kkkkkkkkkkkkkk.",
+  ];
+  it("白いだけの点（帽子の水玉）ではなく、黒目のある目を目にする", () => {
+    const v = charMapToVox(rows, { colors: { b: 1, s: 2, k: 4, w: 5 }, outline: "k", facePaint: ["w"], fill: 1 });
+    const A = analyze(v, false);
+    expect(A.eyes).not.toBeNull();
+    for (const e of A.eyes ?? []) expect(e.z1).toBeLessThan(v.h - 3); // 帽子の段（上から 2 行目）ではない
+  });
+  it("下の方（足）の 2 つは目にしない", () => {
+    const feet = ["kkkkkk", "kbbbbk", "kbkbbk", "kbbbbk", "kkkkkk", ".k..k.", ".k..k."];
+    const v = charMapToVox(feet, { colors: { b: 1, k: 4 }, outline: "k" });
+    expect(analyze(v, false).eyes).toBeNull();
+  });
+});
+
+describe("顔の面をそろえる", () => {
+  it("前に出した分は奥の体の色で埋め、目の色は一番手前の 1 つだけ（横から棒に見えない）", () => {
+    const v = new Vox(12, 10, 10);
+    v.blob(6, 5, 5, 5.5, 4, 4.5, 1, 2.4);
+    // 塗りは一番手前の 1 つだけ（charMapToVox の顔の塗りと同じ）
+    const dot = (x: number, z: number) => v.set(x, v.front(x, z), z, 4, 1);
+    for (const x of [3, 8]) for (const z of [5, 6]) dot(x, z);
+    dot(5, 3);
+    dot(6, 3);
+    const A = analyze(v, false);
+    flattenFace(v, A);
+    for (const [x, z] of [[3, 5], [8, 6]]) {
+      const yF = v.front(x, z);
+      expect(v.get(x, yF, z)).toBe(4);
+      for (let y = yF - 1; y >= 0 && v.get(x, y, z); y--) expect(v.get(x, y, z)).not.toBe(4);
+    }
+  });
+});
+
+describe("輪郭に届かない模様は正面だけ（innerPaint）", () => {
+  const rows = ["kkkkkkkk", "kbbbbbbk", "kbbooobk", "kbbbbbbk", "kbbbbbbk", "kkkkkkkk"];
+  it("くちばし（o）はうしろから見えない", () => {
+    const v = charMapToVox(rows, { colors: { b: 1, o: 3, k: 4 }, outline: "k", innerPaint: true });
+    for (let x = 0; x < v.w; x++)
+      for (let z = 0; z < v.h; z++) {
+        let y = 0;
+        while (y < v.d && !v.get(x, y, z)) y++;
+        if (y < v.d) expect(v.get(x, y, z)).not.toBe(3);
+      }
+  });
+  it("innerPaint なしなら今までどおり押し出す", () => {
+    const v = charMapToVox(rows, { colors: { b: 1, o: 3, k: 4 }, outline: "k" });
+    let back = 0;
+    for (let x = 0; x < v.w; x++)
+      for (let z = 0; z < v.h; z++) {
+        let y = 0;
+        while (y < v.d && !v.get(x, y, z)) y++;
+        if (y < v.d && v.get(x, y, z) === 3) back++;
+      }
+    expect(back).toBeGreaterThan(0);
   });
 });

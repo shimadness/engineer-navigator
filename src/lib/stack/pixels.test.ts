@@ -84,3 +84,34 @@ describe("ドット絵の PNG → 文字マップ", () => {
     expect(palette[COLOR.cheek]).toMatch(/^#/);
   });
 });
+
+describe("点描の陰影と小さな模様", () => {
+  it("体の陰影（近い色の点描）は押し出しのまま。うしろにも同じ陰影が出る", () => {
+    // 体 g と少し暗い h の市松。h は輪郭に届かないかたまりもあるが、g と同じ仲間なので正面だけにしない
+    const rows = ["kkkkkkkk", "kghghghk", "khghghgk", "kghghghk", "khghghgk", "kkkkkkkk"];
+    const { px, w, h } = blowUp(rows, { ...COLORS, g: [120, 200, 100], h: [100, 180, 84] }, 8);
+    const { vox, palette } = charMapImageToVox(pixelsToCharMap(px, w, h));
+    const hIdx = palette.indexOf("#64b454");
+    let back = 0;
+    for (let z = 0; z < vox.h; z++)
+      for (let x = 0; x < vox.w; x++) {
+        let y = 0;
+        while (y < vox.d && !vox.get(x, y, z)) y++;
+        if (y < vox.d && vox.get(x, y, z) === hIdx) back++;
+      }
+    expect(back).toBeGreaterThan(0);
+  });
+  it("輪郭ぎわの小さなほっぺ（体に囲まれた点）は正面だけ", () => {
+    const rows = ["kkkkkkkkkk", "kggggggggk", "kgkggggkgk", "kggggggggk", "krggggggrk", "kggggggggk", "kkkkkkkkkk"];
+    const { px, w, h } = blowUp(rows, { ...COLORS, r: [220, 64, 58] }, 8);
+    const { vox, palette } = charMapImageToVox(pixelsToCharMap(px, w, h));
+    const rIdx = palette.indexOf("#dc403a");
+    expect(rIdx).toBeGreaterThan(0);
+    for (let z = 0; z < vox.h; z++)
+      for (let x = 0; x < vox.w; x++) {
+        let y = 0;
+        while (y < vox.d && !vox.get(x, y, z)) y++;
+        if (y < vox.d) expect(vox.get(x, y, z)).not.toBe(rIdx);
+      }
+  });
+});

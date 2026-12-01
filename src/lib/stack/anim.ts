@@ -31,43 +31,70 @@ export function analyze(v: Vox, legs = true): FaceInfo {
       const c = v.get(x, y, z);
       if ((c === COLOR.line || c === COLOR.eyeLight || c === COLOR.mouth) && y >= front - 3) cell.add(`${x},${z}`);
     }
-  const comps: Comp[] = [],
-    seen = new Set<string>();
-  for (const k of cell) {
-    if (seen.has(k)) continue;
-    const cells: [number, number][] = [],
-      q = [k];
-    seen.add(k);
-    while (q.length) {
-      const cur = q.pop() as string;
-      const [x, z] = cur.split(",").map(Number);
-      cells.push([x, z]);
-      for (let dx = -1; dx <= 1; dx++)
-        for (let dz = -1; dz <= 1; dz++) {
-          const n = `${x + dx},${z + dz}`;
-          if (cell.has(n) && !seen.has(n)) {
-            seen.add(n);
-            q.push(n);
+  // かたまり（diag = 斜めもつながりとみなすか）
+  const compsOf = (diag: boolean): Comp[] => {
+    const comps: Comp[] = [],
+      seen = new Set<string>();
+    for (const k of cell) {
+      if (seen.has(k)) continue;
+      const cells: [number, number][] = [],
+        q = [k];
+      seen.add(k);
+      while (q.length) {
+        const cur = q.pop() as string;
+        const [x, z] = cur.split(",").map(Number);
+        cells.push([x, z]);
+        for (let dx = -1; dx <= 1; dx++)
+          for (let dz = -1; dz <= 1; dz++) {
+            if (!diag && dx && dz) continue;
+            const n = `${x + dx},${z + dz}`;
+            if (cell.has(n) && !seen.has(n)) {
+              seen.add(n);
+              q.push(n);
+            }
           }
-        }
+      }
+      const xs = cells.map((c) => c[0]),
+        zs = cells.map((c) => c[1]);
+      comps.push({
+        cells,
+        x0: Math.min(...xs),
+        x1: Math.max(...xs),
+        z0: Math.min(...zs),
+        z1: Math.max(...zs),
+        cx: xs.reduce((a, b) => a + b, 0) / xs.length,
+        cz: zs.reduce((a, b) => a + b, 0) / zs.length,
+      });
     }
-    const xs = cells.map((c) => c[0]),
-      zs = cells.map((c) => c[1]);
-    comps.push({
-      cells,
-      x0: Math.min(...xs),
-      x1: Math.max(...xs),
-      z0: Math.min(...zs),
-      z1: Math.max(...zs),
-      cx: xs.reduce((a, b) => a + b, 0) / xs.length,
-      cz: zs.reduce((a, b) => a + b, 0) / zs.length,
-    });
+    return comps.sort((a, b) => b.cz - a.cz);
+  };
+  // 目は黒目（線の色）を含むかたまり。白だけのかたまり（帽子の水玉・光）を目にすると、帽子がまばたきする
+  const hasLine = (c: Comp) => c.cells.some(([x, z]) => v.get(x, v.front(x, z), z) === COLOR.line);
+  // 同じ高さで左右に離れた 2 つ。いくつもあるときは、目の光（白）があるほう → 大きいほう（眉・触角の付け根の点より目）→ 上。
+  // 下のほう（高さの 3 割より下）は足なので目にしない
+  const pairOf = (cs: Comp[]): { eyes: [Comp, Comp]; score: number } | null => {
+    let best: [Comp, Comp] | null = null,
+      score = -1;
+    for (let i = 0; i < cs.length; i++)
+      for (let j = i + 1; j < cs.length; j++) {
+        const [a, b] = [cs[i], cs[j]];
+        if (Math.abs(a.cz - b.cz) > 1.5 || Math.abs(a.cx - b.cx) < 3 || Math.min(a.cz, b.cz) < v.h * 0.3) continue;
+        const lit = (c: Comp) => c.cells.some(([x, z]) => v.get(x, v.front(x, z), z) === COLOR.eyeLight);
+        const s = (lit(a) && lit(b) ? 1000 : 0) + Math.min(a.cells.length, b.cells.length);
+        if (s > score) [best, score] = [[a, b], s];
+      }
+    return best ? { eyes: best, score } : null;
+  };
+  const find = (cs: Comp[]) => pairOf(cs.filter(hasLine)) ?? pairOf(cs);
+  let comps = compsOf(true),
+    hit = find(comps);
+  // 光のある目の組が見つからないとき（目と口が斜めにつながって 1 つになっている宇宙人など）は、斜めを切って探し直す
+  if (!hit || hit.score < 1000) {
+    const c4 = compsOf(false),
+      h4 = find(c4);
+    if (h4 && h4.score >= 1000) [comps, hit] = [c4, h4];
   }
-  comps.sort((a, b) => b.cz - a.cz);
-  let eyes: [Comp, Comp] | null = null;
-  for (let i = 0; i + 1 < comps.length && !eyes; i++)
-    if (Math.abs(comps[i].cz - comps[i + 1].cz) <= 1.5 && Math.abs(comps[i].cx - comps[i + 1].cx) >= 3)
-      eyes = [comps[i], comps[i + 1]];
+  const eyes = hit?.eyes ?? null;
   let mouth: Comp | null = null;
   if (eyes) {
     const e = eyes;
@@ -101,10 +128,17 @@ export function flattenFace(v: Vox, A: FaceInfo): Vox {
     for (let x = xLo; x <= xHi; x++) {
       const y = v.front(x, z);
       if (y < 0 || yF - y > 3) continue;
+      if (y === yF) continue;
       const i = v.idx(x, y, z),
         c = v.c[i],
         f = v.f[i];
-      for (let yy = y + 1; yy <= yF; yy++) v.set(x, yy, z, c, f);
+      // 塗り（目・口・模様）は一番手前にだけ置き、前に出した分は奥の体の色で埋める。
+      // 塗りの色のまま伸ばすと、輪郭近くの目や線が横から見て棒・縦じまに見える
+      // 塗りかどうか: 顔の色（4〜7）か、すぐ奥と色がちがう（正面だけの模様）
+      const back = y > 0 ? v.get(x, y - 1, z) : 0;
+      const under = back && back !== c ? (isFacePaint(back) ? COLOR.body : back) : f ? COLOR.body : c;
+      for (let yy = y; yy < yF; yy++) v.set(x, yy, z, under, 0);
+      v.set(x, yF, z, c, f);
     }
   return v;
 }
