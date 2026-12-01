@@ -1,11 +1,13 @@
 "use client";
 
 // WALK.sav — うちの子とのんびり外を歩くだけのシーン（見る専・低負荷）。
-// 世界はcanvasタイルエンジン（walk-canvas.tsx）: 9ビオーム巡回（順はセッションごとにシャッフル）・視差・イベント。
+// 世界は 2 通り。3D（walk-island.tsx）: ビオームごとの島を一周する。2D（walk-canvas.tsx）: 横スクロールのタイルエンジン。
+// どちらも同じ区間の決まり（巡回順・出会い・拾い物）で歩く。3D の島がまだ無いビオームへ行くときは 2D で見せる。
+// 3D / 2D は左上の札で切り替え、見る人ごとに覚える（マイホームの部屋と同じ room-view.tsx）。
 // 1分に1回くらいペットがつぶやく（時刻×天気×場所×きみのコンディション×性格）。
 // つぶやきは基本セリフ辞書（トークン0）。1散歩に1回だけAIの特別な一言が混じる（fail-open）。
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { PersonalityId } from "@/lib/pets/species";
 import {
   chainFollowUp,
@@ -25,6 +27,9 @@ import { BIOME_JA, ENTRY_LINES, type BiomeId } from "@/lib/walk/world";
 import { walkItemById } from "@/lib/walk/items";
 import { Window } from "@/components/retro";
 import { WalkCanvas } from "./walk-canvas";
+import { WalkIsland, hasIsland } from "./walk-island";
+import { petModelOf } from "@/components/pets/pet-sprite";
+import { useRoomView, ViewToggle } from "@/app/home/room-view";
 import { BgmPlayer } from "./bgm-player";
 import { LeaveGuard } from "./leave-guard";
 import { collectWalkItem, walkAiMutter } from "./actions";
@@ -119,6 +124,17 @@ export function WalkScene(props: {
   const [mutter, setMutter] = useState<{ text: string; special: boolean } | null>(
     null
   );
+  // 3D で見るか（ペットの 3D があり、行き先に 3D の島があるとき）。?biome= は撮影・確かめ用（マウント後に読む）
+  const view = useRoomView("walk-view");
+  const qBiome = useSyncExternalStore(
+    noSubscribe,
+    () => new URLSearchParams(window.location.search).get("biome") as BiomeId | null,
+    () => null,
+  );
+  const petVox = (petModelOf(pet.spriteWalk) ?? petModelOf(pet.spriteNormal))?.vox ?? null;
+  const want = dest ?? qBiome;
+  const can3d = !!petVox && (!want || hasIsland(want));
+  const use3d = can3d && view === "3d";
 
   // 「きょうのおさんぽ」欄: この散歩の記録（ページを離れたら消える・保存しない）
   const [log, setLog] = useState<LogEntry[]>([]);
@@ -317,6 +333,24 @@ export function WalkScene(props: {
           --pet-x は画面上のペットの横位置（PET_X=110 / 表示幅）。吹き出しとタップ判定が使う */}
       <div className="isolate relative aspect-[4/3] w-full select-none overflow-hidden rounded-lg border-[2.5px] border-line8 bg-ink [--pet-x:29.17%] sm:aspect-[16/9] sm:[--pet-x:34.375%]">
         {/* 世界（canvasタイルエンジン）。行き先を選んだらそこから歩き直す（keyで作り直し） */}
+        {use3d && petVox ? (
+          <WalkIsland
+            key={dest ?? "auto"}
+            petVox={petVox}
+            petName={pet.name}
+            pettedAt={petCount}
+            onPet={petThePet}
+            time={time}
+            weather={weather}
+            speedMul={speedMul}
+            unlocked={unlocked}
+            startBiome={dest}
+            onBiomeChange={handleBiomeChange}
+            onEvent={handleEvent}
+            mutter={mutter}
+          />
+        ) : (
+        <>
         <div className="absolute inset-y-0 -left-[16.667%] w-[133.334%] sm:left-0 sm:w-full">
         <WalkCanvas
           key={dest ?? "auto"}
@@ -373,6 +407,10 @@ export function WalkScene(props: {
             />
           </div>
         )}
+
+        </>
+        )}
+        {can3d && <ViewToggle viewKey="walk-view" view={view} />}
 
         {/* 雨・雪・霧はcanvas内のパーティクル（walk-canvas.tsx drawWeather）で降らせる */}
 
@@ -526,6 +564,8 @@ export function WalkScene(props: {
     </div>
   );
 }
+
+const noSubscribe = () => () => {};
 
 type LogEntry = { id: number; at: string; who: string; text: string; special: boolean };
 const LOG_MAX = 50;

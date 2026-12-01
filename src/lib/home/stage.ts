@@ -50,6 +50,11 @@ export type StageItem = {
   tap?: boolean;
   /** 上に「ここ」の印（上下にはねる ▼）を出す。まだ押したことがない tap の物に */
   hint?: boolean;
+  /**
+   * キャラが決まった道（閉じた折れ線）を歩き続ける（おさんぽの島の一周）。speed はボクセル / 秒、start は歩き出す道のり。
+   * 外から hold で立ち止まらせ、control.progress で歩いた道のりを読む
+   */
+  route?: { pts: { x: number; y: number }[]; speed: number; start?: number };
 };
 
 export type StageLayout = {
@@ -83,6 +88,14 @@ export type StageLayout = {
   room?: { w: number; d: number; h: number };
   /** 歩き回るキャラの範囲（床の座標） */
   walk?: { x0: number; x1: number; y0: number; y1: number };
+  /** カメラがこの物（道を歩くキャラ）を追う。大きな島で、主役を画面のまん中に置き続ける */
+  follow?: string;
+  /** 追う強さ（0〜1。省略時 1）。小さいほど舞台のまん中寄りを見る */
+  followK?: number;
+  /** 道を歩くキャラの足あと（歩いた所に点を残す。一周したのが見て分かる） */
+  trail?: { id: string; color: string };
+  /** 舞台の後ろ（CSS の background）。省略時は空色 */
+  sky?: string;
   items: StageItem[];
 };
 

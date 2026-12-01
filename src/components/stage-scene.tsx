@@ -59,13 +59,17 @@ import {
 } from "@/components/stack-sprite";
 import type { StageItem, StageLayout } from "@/lib/home/stage";
 import { genVox } from "@/lib/home/room3d";
+import type { Vox } from "@/lib/stack/vox";
+
+/** "gen:..." の src を起こす関数（部屋の床・壁は room3d.ts。ほかの場面は StageScene の gen で足す） */
+export type StageGen = (src: string) => [Vox, Palette] | null;
 
 const stacks = new Map<string, Promise<Stack>>();
-function loadStack(src: string): Promise<Stack> {
+function loadStack(src: string, gen?: StageGen): Promise<Stack> {
   let p = stacks.get(src);
   if (!p) {
     if (src.startsWith("gen:")) {
-      const g = genVox(src);
+      const g = genVox(src) ?? gen?.(src) ?? null;
       p = g ? Promise.resolve(bake(g[0], g[1])) : Promise.reject(new Error(src));
     } else
       p = fetch(src)
@@ -105,14 +109,48 @@ type Walker = {
   ty: number;
   face: number;
   until: number;
-  mode: "idle" | "walk" | "go" | "rest";
+  mode: "idle" | "walk" | "go" | "rest" | "route";
   walks: number;
   /** 休んでいる・休みに行く家具の id */
   spot?: string;
   sleep: boolean;
   /** 外から止められている（ごはん・おせわ中）。この間はこちらを向く */
   holdUntil: number;
+  /** 道を歩くキャラ（item.route）: 歩いた道のり・道の区切りの長さ・足あと */
+  dist?: number;
+  trail?: { x: number; y: number }[];
 };
+
+/** 閉じた折れ線の、各点までの道のり（最後は一周の長さ） */
+const routeCum = new WeakMap<object, number[]>();
+function cumOf(pts: { x: number; y: number }[]) {
+  let c = routeCum.get(pts);
+  if (!c) {
+    c = [0];
+    for (let i = 0; i < pts.length; i++) {
+      const a = pts[i],
+        b = pts[(i + 1) % pts.length];
+      c.push(c[i] + Math.hypot(b.x - a.x, b.y - a.y));
+    }
+    routeCum.set(pts, c);
+  }
+  return c;
+}
+/** 道のり s の点と進む向き */
+function along(pts: { x: number; y: number }[], s: number) {
+  const c = cumOf(pts),
+    L = c[pts.length];
+  const t = ((s % L) + L) % L;
+  let i = 0;
+  while (i < pts.length - 1 && c[i + 1] < t) i++;
+  const a = pts[i],
+    b = pts[(i + 1) % pts.length],
+    l = c[i + 1] - c[i] || 1,
+    k = (t - c[i]) / l;
+  return { x: a.x + (b.x - a.x) * k, y: a.y + (b.y - a.y) * k, dx: b.x - a.x, dy: b.y - a.y };
+}
+/** 足あとの間隔（ボクセル） */
+const TRAIL_STEP = 3;
 
 export type StageControl = {
   /** そのキャラを笑わせて跳ねさせる */
@@ -123,6 +161,8 @@ export type StageControl = {
   screenOf: (id: string) => { x: number; y: number; h: number } | null;
   /** 今の向き（0〜7） */
   dir: () => number;
+  /** 道を歩くキャラ（item.route）が歩いた道のり（ボクセル。一周で道の長さ）。いなければ null */
+  progress: (id: string) => number | null;
   /**
    * 出入りの動き。"in" = その点へ寄りながら丸く暗転（終わったら暗いまま。次の画面へ移る前に）、
    * "out" = その点に寄った所から引きながら丸く明ける。止めている設定ならすぐ終わる
@@ -184,10 +224,13 @@ export function StageScene(props: {
   intro?: ScenePoint;
   /** 出入りの動きが始まった・終わった（外に置いたボタンを隠すとき） */
   onFlying?: (flying: boolean) => void;
+  /** "gen:..." の src を起こす（部屋の床・壁のほかに、その場面だけの地面や小物があるとき） */
+  gen?: StageGen;
   /** 外から動かす（笑わせる・立ち止まらせる・画面の位置を聞く・出入りの動き） */
   ref?: Ref<StageControl>;
 }) {
-  const { layout, className, children, onActorTap, onItemTap, onDrag, intro, onFlying, ref } = props;
+  const { layout, className, children, onActorTap, onItemTap, onDrag, intro, onFlying, gen, ref } = props;
+  const genRef = useRef(gen);
   const boxRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [scene, setScene] = useState<{ ground: Stack; items: Map<string, Loaded> } | null>(null);
@@ -240,11 +283,12 @@ export function StageScene(props: {
   useEffect(() => {
     let alive = true;
     const [ground, list] = JSON.parse(srcKey) as [string, [string, string, boolean][]];
+    const g = genRef.current;
     Promise.all([
-      loadStack(ground),
+      loadStack(ground, g),
       Promise.all(
         list.map(async ([id, src, actor]): Promise<Loaded> =>
-          actor ? { id, model: await loadStackModel(src, false) } : { id, stack: await loadStack(src) },
+          actor ? { id, model: await loadStackModel(src, false) } : { id, stack: await loadStack(src, g) },
         ),
       ),
     ])
@@ -269,6 +313,7 @@ export function StageScene(props: {
       hold: (id, ms) => controlRef.current?.hold(id, ms),
       screenOf: (id) => controlRef.current?.screenOf(id) ?? null,
       dir: () => dirRef.current,
+      progress: (id) => controlRef.current?.progress(id) ?? null,
       fly: (to, mode) => controlRef.current?.fly(to, mode) ?? Promise.resolve(),
     }),
     [],
@@ -365,6 +410,26 @@ export function StageScene(props: {
     };
     const syncWalkers = () => {
       for (const it of L.items) {
+        if (it.route && !walkers.has(it.id)) {
+          const dist = it.route.start ?? 0;
+          const p = along(it.route.pts, dist);
+          walkers.set(it.id, {
+            x: p.x,
+            y: p.y,
+            z: 0,
+            tx: p.x,
+            ty: p.y,
+            face: faceOf(p.dx, p.dy),
+            until: 0,
+            mode: "route",
+            walks: 0,
+            sleep: false,
+            holdUntil: 0,
+            dist,
+            trail: [],
+          });
+          continue;
+        }
         if (!it.wander || !L.walk || walkers.has(it.id)) continue;
         walkers.set(it.id, {
           x: it.x,
@@ -381,7 +446,7 @@ export function StageScene(props: {
         });
       }
       for (const [id, w] of walkers) {
-        if (!items.get(id)?.wander) walkers.delete(id);
+        if (!items.get(id)?.wander && !items.get(id)?.route) walkers.delete(id);
         // 休んでいた家具が無くなった（しまった）ら、床に降りる
         else if (w.spot && !items.has(w.spot)) Object.assign(w, { z: 0, sleep: false, spot: undefined, mode: "idle", until: 0 });
       }
@@ -475,6 +540,23 @@ export function StageScene(props: {
     const stepWalkers = (now: number, dt: number) => {
       for (const [id, w] of walkers) {
         if ((smileUntil.get(id) ?? 0) > now || w.holdUntil > now) continue;
+        const r = w.mode === "route" ? items.get(id)?.route : undefined;
+        if (r) {
+          // 決まった道を歩き続ける。足あとは TRAIL_STEP ごとに、左右交互に少しずらして残す
+          const before = w.dist ?? 0;
+          w.dist = before + r.speed * dt;
+          const p = along(r.pts, w.dist);
+          Object.assign(w, { x: p.x, y: p.y, face: faceOf(p.dx, p.dy) });
+          if (w.trail && Math.floor(w.dist / TRAIL_STEP) > Math.floor(before / TRAIL_STEP)) {
+            const n = Math.hypot(p.dx, p.dy) || 1,
+              side = Math.floor(w.dist / TRAIL_STEP) % 2 ? 1 : -1;
+            w.trail.push({ x: p.x - (p.dy / n) * side, y: p.y + (p.dx / n) * side });
+            // 一周ぶん（道の長さ ÷ 間隔）より古い足あとは消す
+            const max = Math.ceil(cumOf(r.pts)[r.pts.length] / TRAIL_STEP);
+            if (w.trail.length > max) w.trail.shift();
+          }
+          continue;
+        }
         if (w.mode === "idle" || w.mode === "rest") {
           if (now < w.until) continue;
           if (w.mode === "rest") {
@@ -567,7 +649,16 @@ export function StageScene(props: {
       }
     };
 
-    const camLive = { ...camRef.current };
+    // カメラが追う物（layout.follow）があれば、最初からその物の所に置く（回し直し・描き直しで振れない）
+    // 追う強さ（layout.followK）が 1 より小さいと、島のまん中と追う物の間を見る（島の全体が画面に残る）
+    const followAt = () => {
+      if (!L.follow || !items.has(L.follow)) return null;
+      const p = posOf(L.follow),
+        k = L.followK ?? 1;
+      return { x: p.x * k, y: p.y * k };
+    };
+    syncWalkers();
+    const camLive = { ...(followAt() ?? camRef.current) };
     // ---- 出入りの動き（寄る・引く＋丸い暗転） ----
     let fly: Fly | null = null;
     let covered = false; // "in" が終わった（暗いまま次の画面を待つ）
@@ -580,7 +671,7 @@ export function StageScene(props: {
         fly = {
           mode,
           to,
-          from: mode === "in" ? { x: camLive.x, y: camLive.y } : { x: 0, y: 0 },
+          from: mode === "in" ? { x: camLive.x, y: camLive.y } : (followAt() ?? { x: 0, y: 0 }),
           t0: performance.now(),
           ms: still ? 0 : mode === "in" ? FLY.in : FLY.out,
           base: targetScale(),
@@ -620,7 +711,8 @@ export function StageScene(props: {
         applyScale(fly.base * (1 + (FLY.zoom - 1) * a));
         camLive.x = fly.from.x + (fly.to.x - fly.from.x) * a;
         camLive.y = fly.from.y + (fly.to.y - fly.from.y) * a;
-        camZ = fly.to.z * a;
+        const baseZ = L.follow ? L.groundZ : 0;
+        camZ = baseZ + (fly.to.z - baseZ) * a;
         centerY = L.centerY + (FLY.centerY - L.centerY) * a;
         const w = fly.mode === "in" ? 1 - Math.max(0, (k - 0.3) / 0.7) : Math.min(1, k / 0.7);
         open = w * w * (3 - 2 * w);
@@ -637,18 +729,29 @@ export function StageScene(props: {
           done.resolve();
         }
       } else {
-        // カメラ: 寄っているときは見ている床の点、引いているときは部屋の真ん中。少しずつ寄せる
-        const goal = zoomRef.current ? camRef.current : { x: 0, y: 0 };
+        // カメラ: 寄っているときは見ている床の点、引いているときは部屋の真ん中（追う物があればその物）。少しずつ寄せる
+        const goal = zoomRef.current ? camRef.current : (followAt() ?? { x: 0, y: 0 });
         const ease = still ? 1 : Math.min(1, dt * 6);
         camLive.x += (goal.x - camLive.x) * ease;
         camLive.y += (goal.y - camLive.y) * ease;
       }
+      // 追う物があるときは、地面の上の面の高さを見る（高い地面の島でも、まん中がずれない）
+      if (L.follow && !fly) camZ = L.groundZ;
       const cp = project({ x: camLive.x, y: camLive.y, z: camZ }, dir, { pitch });
       ox = Math.round(cw / 2 - cp.x);
       oy = Math.round(ch * centerY - cp.y);
       ctx.clearRect(0, 0, cw, ch);
       const gf = renderStack(scene.ground, { dir, pitch, line });
       ctx.drawImage(imageOf(gf), Math.round(ox - gf.pivotX), Math.round(oy - gf.pivotY));
+      // 足あと（地面の上。物より先に描くので、木や建物の陰では隠れる）
+      const tr = L.trail && walkers.get(L.trail.id)?.trail;
+      if (tr?.length) {
+        ctx.fillStyle = L.trail!.color;
+        for (const q of tr) {
+          const p = project({ x: q.x, y: q.y, z: L.groundZ }, dir, { pitch });
+          ctx.fillRect(Math.round(ox + p.x), Math.round(oy + p.y), 2, 1);
+        }
+      }
       placed = [];
 
       const drawOne = (it: StageItem, push: boolean) => {
@@ -663,7 +766,7 @@ export function StageScene(props: {
           const smiling = !still && (smileUntil.get(it.id) ?? 0) > now;
           const held = !!w && w.holdUntil > now;
           const expr: Expr = still ? "n" : smiling ? "s" : w?.sleep ? "b" : t % 3.1 > 2.95 ? "b" : "n";
-          const moving = !!w && !still && (w.mode === "walk" || w.mode === "go") && !smiling && !held;
+          const moving = !!w && !still && (w.mode === "walk" || w.mode === "go" || w.mode === "route") && !smiling && !held;
           st = modelStack(l.model, (moving ? Math.floor(t / 0.13) % 4 : -1) as Step, expr, pals.get(it.id));
           // 笑うとき・止められているときは、こちらを向く
           if (smiling || held) d = 0;
@@ -910,6 +1013,7 @@ export function StageScene(props: {
           if (w) w.holdUntil = performance.now() + ms;
         },
         dir: () => dirRef.current,
+        progress: (id) => walkers.get(id)?.dist ?? null,
         fly: (to, mode) => startFly(to, mode),
         screenOf: (id) => {
           if (!items.has(id)) return null;
@@ -986,7 +1090,7 @@ export function StageScene(props: {
       ref={boxRef}
       className={`relative overflow-hidden ${className ?? ""}`}
       style={{
-        background: "linear-gradient(color-mix(in srgb, var(--sky8) 28%, var(--surface)), var(--surface))",
+        background: layout.sky ?? "linear-gradient(color-mix(in srgb, var(--sky8) 28%, var(--surface)), var(--surface))",
       }}
     >
       <canvas

@@ -57,3 +57,4 @@ npm run sns:post          # 撮った1枚をXに投稿（キー未設定ならdr
 - ANTHROPIC_API_KEY が未設定でも週報提出は成功し、解析だけ FAILED になる（この挙動は仕様）
 - キャラの3D表示は src/lib/stack/（純ロジック）と src/components/stack-sprite.tsx 経由。原本は public/**/vox/*.vox（MagicaVoxel で直す）。
   線の色・傾き・層の厚みは src/lib/stack/style.ts の STACK_STYLE だけで変える。撮影で止めるときは ?nospin か window.__STACK_STATIC__
+- おさんぽの島（3D）はビオームごとの仕様表 src/lib/walk/island3d.ts の ISLAND_3D から起こす。出会い・拾い物は 2D と同じ world.ts の決まりを使う（3D 側で別に決めない）
