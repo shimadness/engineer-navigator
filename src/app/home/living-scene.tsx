@@ -18,8 +18,9 @@
 // 描画は StageScene。家具は指で引きずって動かし、右下の BOX へ落とすとしまう。ペットは歩き回り、ときどき家具で休む。
 // 「2D で見る」で今までの平面の部屋に切り替えられる（見る人ごとに覚える。データは共通）。
 
-import { useMemo, useRef, useState, useTransition } from "react";
+import { useEffect, useMemo, useRef, useState, useTransition } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { arrangeFurniture, petPet, feedPet, moveFurniture, stowFurniture, type FeedResult } from "./actions";
 import { PET_SIZE } from "@/lib/home/scene";
 import {
@@ -42,7 +43,8 @@ import { PetSprite } from "@/components/pets/pet-sprite";
 import { StageScene, type StageControl, type StageDrag } from "@/components/stage-scene";
 import { fromRoom, livingLayout, livingRoomSize, petId as petStageId } from "@/lib/home/living3d";
 import { foodSrc } from "@/lib/home/food3d";
-import { ArrangeButtons, ViewToggle, useRoomView } from "./room-view";
+import { ArrangeButtons, RoomCorner, ViewToggle, useRoomView } from "./room-view";
+import { ARRIVE_CLEAN, LIVING_START_DIR, backToIslandHref, roomDirFromIsland, roomDoor } from "@/lib/home/enter";
 import { autoLiving, type LivingPiece, type Pos } from "@/lib/home/autolayout";
 
 // 2D / 3D の切り替え（見る人ごとに覚える）
@@ -107,9 +109,19 @@ export function LivingScene(props: {
   level: number;
   wallpaperId: string;
   floorId: string;
+  /** ホームの島の家から入ってきた（島の向き）。3D は入り口から引きながら明ける */
+  arrive?: { dir: number } | null;
 }) {
   const W = props.widthFactor;
   const view = useRoomView(VIEW_KEY);
+  const router = useRouter();
+  // 島から入ってくる・島へ出ていく動きの間は、部屋のボタン・札を隠す（3D）
+  const [moving, setMoving] = useState(!!props.arrive);
+  const leaving = useRef(false);
+  useEffect(() => {
+    // 着いたら URL の「どこから来たか」を消す（開き直しても暗転から始まらない）
+    if (props.arrive) window.history.replaceState(window.history.state, "", ARRIVE_CLEAN.home);
+  }, [props.arrive]);
   const stageRef = useRef<StageControl>(null);
   // 3D でハート・ごはんの器を出す位置（ペットの足元の画面の位置。出した時点で決める）
   const [mark3d, setMark3d] = useState<{ petId: string; x: number; y: number; h: number } | null>(null);
@@ -503,8 +515,8 @@ export function LivingScene(props: {
         <PetSpeech
           name={pets.find((p) => p.id === serving.petId)?.name ?? ""}
           text={serving.bubble}
-          // 3D は − ＋ ◀ ▶ の下、2D は「3D で見る」の札の下
-          top={view === "3d" ? 54 : 30}
+          // 3D は − ＋ ◀ ▶ の下、2D は左上の「← 島へ」と「3D で見る」の下
+          top={54}
         />
       )}
 
@@ -585,10 +597,22 @@ export function LivingScene(props: {
     </>
   );
 
-  // 2D / 3D の切り替え（左上の小さな札）
+  // 島へ戻る: 3D は手前（入り口）へ寄りながら暗転してから。島はこの部屋の向きに合わせて回っている
+  const leave = async () => {
+    if (leaving.current) return;
+    leaving.current = true;
+    const stage = view === "3d" ? stageRef.current : null;
+    const dir = stage?.dir() ?? LIVING_START_DIR;
+    if (stage) await stage.fly(roomDoor(layout3d.room!, layout3d.groundZ), "in");
+    router.push(backToIslandHref(dir));
+  };
+
+  // 左上: 島へ戻る・2D / 3D の切り替え。左下: おすすめ配置
   const viewToggle = (
     <>
-      <ViewToggle viewKey={VIEW_KEY} view={view} />
+      <RoomCorner href={backToIslandHref(LIVING_START_DIR)} onBack={() => void leave()}>
+        <ViewToggle viewKey={VIEW_KEY} view={view} inline />
+      </RoomCorner>
       {furniture.length > 0 && <ArrangeButtons onArrange={arrange} onUndo={history.length ? undo : undefined} />}
     </>
   );
@@ -597,11 +621,13 @@ export function LivingScene(props: {
   if (view === "3d") {
     const markPet = mark3d && (hearts === mark3d.petId || serving?.petId === mark3d.petId) ? mark3d : null;
     // もりつけたごはん（3D のお皿）: ペットの足元の手前に、画面の正面を向けて置く
+    // 島から入ってきたときは、島の向きに合わせた向きから（最初の 1 回だけ使われる）
+    const base = props.arrive ? { ...layout3d, startDir: roomDirFromIsland(props.arrive.dir) } : layout3d;
     const stageLayout = serving?.foodId
       ? {
-          ...layout3d,
+          ...base,
           items: [
-            ...layout3d.items,
+            ...base.items,
             {
               id: "food",
               src: foodSrc(serving.foodId, serving.eaten, serving.mode === "together"),
@@ -612,7 +638,7 @@ export function LivingScene(props: {
             },
           ],
         }
-      : layout3d;
+      : base;
     return (
       <div className="isolate relative h-[360px] w-full select-none overflow-hidden rounded-lg border-[2.5px] border-line8 sm:h-[440px]">
         <StageScene
@@ -626,6 +652,8 @@ export function LivingScene(props: {
             stageRef.current?.hold(id, 8000);
           }}
           onDrag={onStageDrag}
+          intro={props.arrive ? roomDoor(layout3d.room!, layout3d.groundZ) : undefined}
+          onFlying={setMoving}
         />
         {/* なでたハート（そのペットの頭の上） */}
         {markPet && hearts === markPet.petId && (
@@ -636,8 +664,10 @@ export function LivingScene(props: {
             ♥
           </span>
         )}
-        {overlays}
-        {viewToggle}
+        <div className={`transition-opacity duration-200 ${moving ? "pointer-events-none opacity-0" : ""}`}>
+          {overlays}
+          {viewToggle}
+        </div>
       </div>
     );
   }

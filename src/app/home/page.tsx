@@ -35,14 +35,19 @@ import type { FoodStock } from "./care-menu";
 import { ActionForm } from "@/components/toast";
 import { namePet, placeFurniture, placeGadgetAt, setRoomTheme } from "./actions";
 import { PetSprite } from "@/components/pets/pet-sprite";
+import { arrivalFrom } from "@/lib/home/enter";
 
 function today(): Date {
   const d = new Date();
   return new Date(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()));
 }
 
-export default async function HomePage() {
+export default async function HomePage(props: {
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
+}) {
   const user = await getCurrentUser();
+  // ホームの島の家をタップして入ってきた（リビングまでスクロールし、島の向きのまま入る）
+  const arrive = arrivalFrom(await props.searchParams, "island");
   const [pets, owned, fledCount, foodRows, purchases] = await Promise.all([
     prisma.pet.findMany({ where: { userId: user.id }, orderBy: { befriendedAt: "asc" } }),
     prisma.ownedGadget.findMany({ where: { userId: user.id } }),
@@ -220,7 +225,8 @@ export default async function HomePage() {
         )}
       </Window>
 
-      {/* ===== リビング（ペットの生活圏 + 家具の自由配置） ===== */}
+      {/* ===== リビング（ペットの生活圏 + 家具の自由配置）。島の家から入ると #living へ ===== */}
+      <div id="living" className="scroll-mt-20">
       <Window title="LIVING" titleEm=".sav" bodyClass="p-4">
         <div className="mb-2.5 flex flex-wrap items-baseline gap-x-3 gap-y-1">
           <PixelLabel>LIVING ROOM</PixelLabel>
@@ -246,6 +252,7 @@ export default async function HomePage() {
           level={livingLevel}
           wallpaperId={wallpaperId}
           floorId={floorId}
+          arrive={arrive}
         />
         {/* ===== 収納BOX（しまってある家具） ===== */}
         {storedFurniture.length > 0 && (
@@ -286,6 +293,7 @@ export default async function HomePage() {
         )}
 
       </Window>
+      </div>
 
       {/* ===== きせかえ（壁紙・床は2部屋共通） ===== */}
       <Window title="ROOM" titleEm=".cfg">

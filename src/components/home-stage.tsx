@@ -1,8 +1,9 @@
 // ホームの一番上の舞台（A 舞台）。自分のキャラが住む小島を 8 方向に回せる。
 // 名前・Lv・EXP は舞台の左上の札。今週のかつどうなどは下の PLAYER_FILE（variant="activity"）。
-// 並べ方は src/lib/home/stage.ts、描画は StageScene。
+// 並べ方は src/lib/home/stage.ts、描画は StageScene（家への出入りは IslandStage）。
+// 家をタップするとマイホームのリビングへ入る。リビングから戻ってきたとき（arrive）は、その向きで、主役が家の前に立っている。
 
-import { StageScene } from "@/components/stage-scene";
+import { IslandStage } from "@/components/island-stage";
 import {
   AVATAR_SPRITES,
   AVATAR_VOX_PALETTE,
@@ -45,6 +46,8 @@ export function HomeStage(props: {
   displayName: string;
   player: PlayerStats;
   className?: string;
+  /** リビングから戻ってきた（その部屋の向きに合わせた島の向き） */
+  arrive?: { dir: number } | null;
 }) {
   const { player } = props;
   const sprite = AVATAR_SPRITES[player.stage.sprite]
@@ -55,10 +58,12 @@ export function HomeStage(props: {
     groundZ: HOME_STAGE.groundZ,
     pitch: HOME_STAGE.pitch,
     centerY: HOME_STAGE.centerY,
+    startDir: props.arrive?.dir,
     items: [
       ...HOME_STAGE.props,
       {
         ...HOME_STAGE.player,
+        ...(props.arrive ? HOME_STAGE.doorstep : {}),
         id: "player",
         src: `/stack/avatar/${sprite}.vox`,
         palette: AVATAR_VOX_PALETTE,
@@ -66,8 +71,9 @@ export function HomeStage(props: {
     ],
   };
   return (
-    <StageScene
+    <IslandStage
       layout={layout}
+      arrive={!!props.arrive}
       className={`h-[340px] rounded-xl border-[2.5px] border-line8 shadow-hard sm:h-[380px] ${props.className ?? ""}`}
     >
       <div className="absolute left-2.5 top-2.5 z-[2] max-w-[62%] rounded-[9px] border-[2.5px] border-line8 bg-win/95 px-2.5 py-1.5 text-ink shadow-[2px_2px_0_var(--line)]">
@@ -92,6 +98,6 @@ export function HomeStage(props: {
           toNext={player.expToNextLevel}
         />
       </div>
-    </StageScene>
+    </IslandStage>
   );
 }

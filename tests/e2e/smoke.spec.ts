@@ -28,6 +28,22 @@ test("ホーム: デモユーザーでヒーローとプレイヤーカードが
   await expect(page.getByText("エンジニア デモ").first()).toBeVisible();
 });
 
+test("ホームの島の家 → リビング → 島へ戻る @mobile", async ({ page }) => {
+  await page.goto("/");
+  await closeTutorialIfShown(page);
+  // 画面では家をタップ。キーボードの入口（同じ動き）で入る
+  await page.getByRole("link", { name: "家に入る" }).focus();
+  await page.keyboard.press("Enter");
+  await page.waitForURL(/\/home/);
+  await expect(page.getByRole("heading", { name: "マイホーム" })).toBeVisible();
+  // 着いたら URL から「どこから来たか」が消える
+  await expect.poll(() => new URL(page.url()).search).toBe("");
+  await page.getByRole("link", { name: "← 島へ" }).click();
+  await page.waitForURL((u) => u.pathname === "/");
+  await expect(page.getByRole("link", { name: "家に入る" })).toBeAttached();
+  await expect.poll(() => new URL(page.url()).search).toBe("");
+});
+
 test("週報: 入力→自動保存→提出でリザルトが出る（AI解析FAILEDでも提出成功が仕様）", async ({
   page,
 }) => {

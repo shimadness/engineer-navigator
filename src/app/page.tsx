@@ -13,9 +13,14 @@ import { PixelIcon } from "@/components/pixel-icon";
 import { PlayerCard } from "@/components/player-card";
 import { HomeStage } from "@/components/home-stage";
 import { TodaySys } from "@/components/shell/today-sys";
+import { arrivalFrom } from "@/lib/home/enter";
 
-export default async function Home() {
+export default async function Home(props: {
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
+}) {
   const user = await getCurrentUser();
+  // マイホームのリビングから「← 島へ」で戻ってきた（家の前から始まる）
+  const arrive = arrivalFrom(await props.searchParams, "home");
   const weekStart = mondayOf(new Date());
 
   const [report, pendingSuggestions, skillCount, expCount, player, daily, review] =
@@ -45,7 +50,7 @@ export default async function Home() {
     const playable = appsForRole(user.role).filter((a) => a.id !== "mypage");
     return (
       <div className="space-y-6">
-        <HomeStage displayName={user.handle ?? user.name} player={player} />
+        <HomeStage displayName={user.handle ?? user.name} player={player} arrive={arrive} />
         <section className="rounded-xl border-[2.5px] border-line8 bg-royal p-5 text-white shadow-hard sm:p-6">
           <div className="flex flex-wrap items-stretch gap-5">
             <div className="min-w-[240px] flex-1">
@@ -106,7 +111,7 @@ export default async function Home() {
     const apps = appsForRole(user.role);
     return (
       <div className="space-y-5">
-        <HomeStage displayName={user.handle ?? user.name} player={player} />
+        <HomeStage displayName={user.handle ?? user.name} player={player} arrive={arrive} />
         <div className="grid gap-6 lg:grid-cols-[1fr_320px]">
           <div className="space-y-5 lg:order-2">
             <TodaySys userId={user.id} />
@@ -161,7 +166,7 @@ export default async function Home() {
   // ===== クラシックシェル: 従来のヒーロー＋タイル =====
   return (
     <div className="space-y-7">
-      <HomeStage displayName={user.handle ?? user.name} player={player} />
+      <HomeStage displayName={user.handle ?? user.name} player={player} arrive={arrive} />
       {/* ヒーロー: 「がんばりは、ぜんぶ経験値になる。」＋プレイヤーカード */}
       <section className="rounded-xl border-[2.5px] border-line8 bg-royal p-5 text-white shadow-hard sm:p-6">
         <div className="flex flex-wrap items-stretch gap-5">

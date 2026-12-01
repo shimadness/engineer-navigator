@@ -121,6 +121,23 @@ export type StageControl = {
   hold: (id: string, ms: number) => void;
   /** そのキャラの足元の、枠の中での画面の位置（px）と絵の高さ。いなければ null */
   screenOf: (id: string) => { x: number; y: number; h: number } | null;
+  /** 今の向き（0〜7） */
+  dir: () => number;
+  /**
+   * 出入りの動き。"in" = その点へ寄りながら丸く暗転（終わったら暗いまま。次の画面へ移る前に）、
+   * "out" = その点に寄った所から引きながら丸く明ける。止めている設定ならすぐ終わる
+   */
+  fly: (to: ScenePoint, mode: "in" | "out") => Promise<void>;
+};
+type ScenePoint = { x: number; y: number; z: number };
+type Fly = {
+  mode: "in" | "out";
+  to: ScenePoint;
+  from: { x: number; y: number };
+  t0: number;
+  ms: number;
+  base: number;
+  resolve: () => void;
 };
 export type StageDrag = {
   id: string;
@@ -148,6 +165,10 @@ const ZOOM_MAX = 3;
 const WALK_SPEED = 7;
 /** 回したとき・寄ったときの拡大率のアニメの長さ（ms） */
 const SCALE_ANIM = 260;
+/** 出入り（fly）: 寄る倍率・長さ（ms）・寄りきったとき狙った点が来る高さ（0 = 上端） */
+const FLY = { zoom: 2.6, in: 750, out: 700, centerY: 0.55 };
+/** 「ここ」の印（▼）の形 */
+const HINT = ["#######", ".#####.", "..###..", "...#..."];
 
 export function StageScene(props: {
   layout: StageLayout;
@@ -155,23 +176,37 @@ export function StageScene(props: {
   children?: ReactNode;
   /** キャラをタップしたとき */
   onActorTap?: (id: string) => void;
+  /** タップできる物（item.tap）をタップしたとき */
+  onItemTap?: (id: string) => void;
   /** 動かせる物（movable）を指で引きずったとき */
   onDrag?: (d: StageDrag) => void;
-  /** 外から動かす（笑わせる・立ち止まらせる・画面の位置を聞く） */
+  /** 開いたとき、この点に寄った所から引きながら丸く明ける（別の画面から入ってきたとき）。最初の 1 回だけ */
+  intro?: ScenePoint;
+  /** 出入りの動きが始まった・終わった（外に置いたボタンを隠すとき） */
+  onFlying?: (flying: boolean) => void;
+  /** 外から動かす（笑わせる・立ち止まらせる・画面の位置を聞く・出入りの動き） */
   ref?: Ref<StageControl>;
 }) {
-  const { layout, className, children, onActorTap, onDrag, ref } = props;
+  const { layout, className, children, onActorTap, onItemTap, onDrag, intro, onFlying, ref } = props;
   const boxRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [scene, setScene] = useState<{ ground: Stack; items: Map<string, Loaded> } | null>(null);
   const theme = useSyncExternalStore(subscribeTheme, themeSnapshot, themeServer);
   // 毎コマ最新の並べ方・呼び出し先を読む（家具を動かしても絵を読み直さない）
   const layoutRef = useRef(layout);
-  const cbRef = useRef({ onActorTap, onDrag });
+  const cbRef = useRef({ onActorTap, onItemTap, onDrag, onFlying });
   useEffect(() => {
     layoutRef.current = layout;
-    cbRef.current = { onActorTap, onDrag };
+    cbRef.current = { onActorTap, onItemTap, onDrag, onFlying };
   });
+  // 出入りの動きの間は、ボタン・札を消して指の操作を受けない
+  const [flying, setFlying] = useState(!!intro);
+  const flyingRef = useRef(!!intro);
+  const introRef = useRef(intro);
+  const hoverRef = useRef<(clientX: number, clientY: number) => boolean>(() => false);
+  useEffect(() => {
+    cbRef.current.onFlying?.(flying);
+  }, [flying]);
   const hasDrag = !!onDrag;
   const dirRef = useRef(layout.startDir ?? 0);
   const redrawRef = useRef<() => void>(() => {});
@@ -216,6 +251,10 @@ export function StageScene(props: {
       .then(([g, items]) => alive && setScene({ ground: g, items: new Map(items.map((l) => [l.id, l])) }))
       .catch(() => {
         // 読めなければ空の舞台のまま（札とボタンは出ている）
+        if (!alive) return;
+        introRef.current = undefined;
+        flyingRef.current = false;
+        setFlying(false);
       });
     return () => {
       alive = false;
@@ -229,6 +268,8 @@ export function StageScene(props: {
       smile: (id) => controlRef.current?.smile(id),
       hold: (id, ms) => controlRef.current?.hold(id, ms),
       screenOf: (id) => controlRef.current?.screenOf(id) ?? null,
+      dir: () => dirRef.current,
+      fly: (to, mode) => controlRef.current?.fly(to, mode) ?? Promise.resolve(),
     }),
     [],
   );
@@ -527,6 +568,26 @@ export function StageScene(props: {
     };
 
     const camLive = { ...camRef.current };
+    // ---- 出入りの動き（寄る・引く＋丸い暗転） ----
+    let fly: Fly | null = null;
+    let covered = false; // "in" が終わった（暗いまま次の画面を待つ）
+    const startFly = (to: ScenePoint, mode: Fly["mode"]) =>
+      new Promise<void>((resolve) => {
+        fly?.resolve();
+        anim = null;
+        flyingRef.current = true;
+        if (mode === "in") setFlying(true);
+        fly = {
+          mode,
+          to,
+          from: mode === "in" ? { x: camLive.x, y: camLive.y } : { x: 0, y: 0 },
+          t0: performance.now(),
+          ms: still ? 0 : mode === "in" ? FLY.in : FLY.out,
+          base: targetScale(),
+          resolve,
+        };
+        if (still) redraw();
+      });
     const draw = (now: number) => {
       L = layoutRef.current;
       items = byId();
@@ -545,14 +606,46 @@ export function StageScene(props: {
         }
       }
       if (!still) stepWalkers(now, dt);
-      // カメラ: 寄っているときは見ている床の点、引いているときは部屋の真ん中。少しずつ寄せる
-      const goal = zoomRef.current ? camRef.current : { x: 0, y: 0 };
-      const ease = still ? 1 : Math.min(1, dt * 6);
-      camLive.x += (goal.x - camLive.x) * ease;
-      camLive.y += (goal.y - camLive.y) * ease;
-      const cp = project(camLive, dir, { pitch });
+      // 出入りの動き: a = どれだけ狙った点に寄っているか（0〜1）、open = 丸い窓の開き（1 = 暗転なし）
+      let centerY = L.centerY,
+        camZ = 0,
+        open = covered ? 0 : 1,
+        irisAt: ScenePoint | null = null;
+      if (fly) {
+        irisAt = fly.to;
+        const k = fly.ms ? Math.min(1, (now - fly.t0) / fly.ms) : 1;
+        const e = k < 0.5 ? 4 * k ** 3 : 1 - (-2 * k + 2) ** 3 / 2;
+        const a = fly.mode === "in" ? e : 1 - e;
+        anim = null;
+        applyScale(fly.base * (1 + (FLY.zoom - 1) * a));
+        camLive.x = fly.from.x + (fly.to.x - fly.from.x) * a;
+        camLive.y = fly.from.y + (fly.to.y - fly.from.y) * a;
+        camZ = fly.to.z * a;
+        centerY = L.centerY + (FLY.centerY - L.centerY) * a;
+        const w = fly.mode === "in" ? 1 - Math.max(0, (k - 0.3) / 0.7) : Math.min(1, k / 0.7);
+        open = w * w * (3 - 2 * w);
+        if (k >= 1) {
+          const done = fly;
+          fly = null;
+          if (done.mode === "in") covered = true;
+          else {
+            covered = false;
+            applyScale(targetScale());
+            flyingRef.current = false;
+            setFlying(false);
+          }
+          done.resolve();
+        }
+      } else {
+        // カメラ: 寄っているときは見ている床の点、引いているときは部屋の真ん中。少しずつ寄せる
+        const goal = zoomRef.current ? camRef.current : { x: 0, y: 0 };
+        const ease = still ? 1 : Math.min(1, dt * 6);
+        camLive.x += (goal.x - camLive.x) * ease;
+        camLive.y += (goal.y - camLive.y) * ease;
+      }
+      const cp = project({ x: camLive.x, y: camLive.y, z: camZ }, dir, { pitch });
       ox = Math.round(cw / 2 - cp.x);
-      oy = Math.round(ch * L.centerY - cp.y);
+      oy = Math.round(ch * centerY - cp.y);
       ctx.clearRect(0, 0, cw, ch);
       const gf = renderStack(scene.ground, { dir, pitch, line });
       ctx.drawImage(imageOf(gf), Math.round(ox - gf.pivotX), Math.round(oy - gf.pivotY));
@@ -636,6 +729,47 @@ export function StageScene(props: {
           }
         if (body && shown / body <= HIDDEN_VISIBLE_MAX) drawOutline(pl);
       });
+      // 「ここ」の印: タップできる物の高さの 2/3 あたり（家なら屋根の上。てっぺんより上は名前の札にかかる）で、▼ が上下にはねる
+      for (const it of L.items) {
+        const st = it.hint && dims(it.id);
+        if (!st || open < 1) continue;
+        const pos = posOf(it.id);
+        const p = project({ x: pos.x, y: pos.y, z: L.groundZ + pos.z + Math.round(st.h * 0.6) }, dir, { pitch });
+        const bob = still ? 0 : Math.round((Math.sin(t * 4.5) + 1) * 1.5);
+        drawHint(Math.round(ox + p.x - 3), Math.round(oy + p.y - HINT.length - bob));
+      }
+      // 丸い暗転（ドットの円。狙った点を中心に閉じる・開く）
+      if (open < 1) {
+        const c = irisAt ? project(irisAt, dir, { pitch }) : { x: 0, y: 0 };
+        const cx = ox + c.x,
+          cy = oy + c.y;
+        const R = Math.hypot(Math.max(cx, cw - cx), Math.max(cy, ch - cy)) * open;
+        ctx.fillStyle = line;
+        for (let y = 0; y < ch; y++) {
+          const dy = y + 0.5 - cy,
+            h = R * R - dy * dy;
+          if (h <= 0) {
+            ctx.fillRect(0, y, cw, 1);
+            continue;
+          }
+          const dx = Math.sqrt(h),
+            l = Math.round(cx - dx),
+            r = Math.round(cx + dx);
+          if (l > 0) ctx.fillRect(0, y, l, 1);
+          if (r < cw) ctx.fillRect(r, y, cw - r, 1);
+        }
+      }
+    };
+    const hintFill = resolveColor("var(--lemon, #ffd84d)");
+    const drawHint = (x: number, y: number) => {
+      ctx.fillStyle = line;
+      HINT.forEach((row, j) => {
+        for (let i = 0; i < row.length; i++) if (row[i] === "#") ctx.fillRect(x + i - 1, y + j - 1, 3, 3);
+      });
+      ctx.fillStyle = hintFill;
+      HINT.forEach((row, j) => {
+        for (let i = 0; i < row.length; i++) if (row[i] === "#") ctx.fillRect(x + i, y + j, 1, 1);
+      });
     };
     const ghost = document.createElement("canvas");
     const drawSilhouette = (pl: Placed<string>, mask: Uint8Array) => {
@@ -697,12 +831,28 @@ export function StageScene(props: {
         x / px,
         y / px,
       );
+    const tapAt = (x: number, y: number) =>
+      hitTest(
+        placed.filter((p) => items.get(p.item)?.tap),
+        x / px,
+        y / px,
+      );
     tapRef.current = (x, y) => {
+      if (flyingRef.current) return;
       // キャラは陰に入っていても（シルエットの上でも）タップできる
       const hit = actorAt(x, y);
       if (hit && !still) smileUntil.set(hit, performance.now() + 1200);
       if (hit) cbRef.current.onActorTap?.(hit);
+      else {
+        const item = tapAt(x, y);
+        if (item) cbRef.current.onItemTap?.(item);
+      }
       if (still) redraw();
+    };
+    hoverRef.current = (clientX, clientY) => {
+      if (flyingRef.current) return false;
+      const r = cv.getBoundingClientRect();
+      return !!tapAt(clientX - r.left, clientY - r.top);
     };
     zoomByRef.current = (delta) => {
       const z = Math.max(0, Math.min(ZOOM_MAX, zoomRef.current + delta));
@@ -759,6 +909,8 @@ export function StageScene(props: {
           const w = walkers.get(id);
           if (w) w.holdUntil = performance.now() + ms;
         },
+        dir: () => dirRef.current,
+        fly: (to, mode) => startFly(to, mode),
         screenOf: (id) => {
           if (!items.has(id)) return null;
           const pos = posOf(id);
@@ -775,6 +927,11 @@ export function StageScene(props: {
           return { x: (ox + p.x) * px, y: (oy + p.y) * px, h: h * px };
         },
       };
+    // 別の画面から入ってきた: 狙った点に寄った所から引きながら明ける（最初の 1 回だけ）
+    if (introRef.current) {
+      void startFly(introRef.current, "out");
+      introRef.current = undefined;
+    }
     let raf = 0;
     if (still) redraw();
     else {
@@ -793,6 +950,7 @@ export function StageScene(props: {
       zoomByRef.current = () => {};
       panByRef.current = () => {};
       grabRef.current = () => null;
+      hoverRef.current = () => false;
       cv.removeEventListener("touchstart", onTouchStart);
       controlRef.current = null;
     };
@@ -804,11 +962,13 @@ export function StageScene(props: {
   }, [layout]);
 
   const turn = (delta: number) => {
+    if (flyingRef.current) return;
     dirRef.current = turnDir(dirRef.current, delta);
     refitRef.current();
     redrawRef.current();
   };
   const zoomBy = (delta: number) => {
+    if (flyingRef.current) return;
     zoomByRef.current(delta);
   };
   const btn =
@@ -844,8 +1004,8 @@ export function StageScene(props: {
             grabbing.current = null;
             return;
           }
-          // 動かせる家具の上から始まったら、引きずって動かす
-          const g = hasDrag ? grabRef.current(e.clientX, e.clientY) : null;
+          // 動かせる家具の上から始まったら、引きずって動かす（出入りの動きの間は動かさない）
+          const g = hasDrag && !flyingRef.current ? grabRef.current(e.clientX, e.clientY) : null;
           if (!g) return;
           grabbing.current = g;
           try {
@@ -857,6 +1017,8 @@ export function StageScene(props: {
         }}
         onPointerMove={(e) => {
           const p = pointers.current.get(e.pointerId);
+          // マウス: タップできる物（島の家）の上では指のカーソル
+          if (!p && e.pointerType === "mouse") e.currentTarget.style.cursor = hoverRef.current(e.clientX, e.clientY) ? "pointer" : "";
           if (!p) return;
           const dx = e.clientX - p.x,
             dy = e.clientY - p.y;
@@ -904,8 +1066,12 @@ export function StageScene(props: {
           endGrab(e);
         }}
       />
-      {children}
-      <div className="absolute right-2.5 top-2.5 z-[2] flex gap-1.5">
+      {/* 別の画面から入ってくるとき、絵が読めるまでは暗いまま（そのあと丸く明ける） */}
+      {flying && !scene && <div className="absolute inset-0" style={{ background: "var(--line)" }} />}
+      <div className={`transition-opacity duration-200 ${flying ? "pointer-events-none opacity-0" : ""}`}>{children}</div>
+      <div
+        className={`absolute right-2.5 top-2.5 z-[2] flex gap-1.5 transition-opacity duration-200 ${flying ? "pointer-events-none opacity-0" : ""}`}
+      >
         {layout.zoomable && (
           <>
             <button type="button" aria-label="引く" onClick={() => zoomBy(-1)} className={btn}>

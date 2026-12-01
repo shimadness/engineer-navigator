@@ -13,6 +13,7 @@ import { LIVING_X_MAX, LIVING_X_MIN, LIVING_ZONES, SHELF_SEGMENTS, clampFurnitur
 import { ROOM_FLOOR_H, ROOM_WALL_H } from "./room3d";
 import { shopItemById, type ShopItem } from "@/lib/shop/content";
 import { petVoxSrc } from "@/lib/stack/assets";
+import { LIVING_START_DIR } from "./enter";
 
 /** へやの広さ 3 段（拡張なし・拡張 1・拡張 2）→ 床の大きさ（ボクセル） */
 export const LIVING_ROOM_SIZES = [
@@ -160,7 +161,7 @@ export function livingLayout(input: LivingInput): StageLayout {
     groundZ: ROOM_FLOOR_H,
     pitch: 0.55,
     // 最初は斜め見下ろし（奥の壁が右・横の壁が左）。画面の幅にかかわらず
-    startDir: 1,
+    startDir: LIVING_START_DIR,
     // 縦長の画面では少し上から見下ろして、床を縦に広く使う
     portraitPitch: 0.7,
     centerY: 0.6,

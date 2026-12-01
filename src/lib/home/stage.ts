@@ -46,6 +46,10 @@ export type StageItem = {
   faceCamera?: boolean;
   /** その物の上に載っている（机の上のガジェット）。どの向きでも、その物より後に描く */
   on?: string;
+  /** タップできる（島の家）。押すと onItemTap が呼ばれる。PC では指のカーソルになる */
+  tap?: boolean;
+  /** 上に「ここ」の印（上下にはねる ▼）を出す。まだ押したことがない tap の物に */
+  hint?: boolean;
 };
 
 export type StageLayout = {
@@ -85,13 +89,18 @@ export type StageLayout = {
 export const HOME_STAGE: Omit<StageLayout, "items"> & {
   props: StageItem[];
   player: Omit<StageItem, "id" | "src">;
+  /** 家の戸口（家の前の床・戸の高さのまん中）。入るときはここへ寄り、戻ったときはここから引く */
+  door: { x: number; y: number; z: number };
+  /** 家から戻ったとき、主役が立つ所（戸口の前） */
+  doorstep: { x: number; y: number };
 } = {
   ground: "/stack/stage/island.vox",
   groundZ: 5,
   pitch: 0.55,
   centerY: 0.72,
   props: [
-    { id: "house", src: "/stack/stage/house.vox", x: -6, y: -12 },
+    // 家はタップでマイホーム（リビング）へ入る。戸は手前の面のまん中（gen-stage-vox.ts の house）
+    { id: "house", src: "/stack/stage/house.vox", x: -6, y: -12, tap: true },
     { id: "tree", src: "/stack/stage/tree.vox", x: 12, y: -6, shadow: 9 },
     { id: "mailbox", src: "/stack/stage/mailbox.vox", x: 10, y: 0, shadow: 3 },
   ],
@@ -99,4 +108,6 @@ export const HOME_STAGE: Omit<StageLayout, "items"> & {
   // 家が大きいので、島のどこに立たせても 3〜5 の向きでは陰に入る。陰に入った所はシルエットで透かす（stage-scene.tsx）。
   // 最初の向きで一番手前・陰に入る割合が一番小さい所として、手前の中央に立たせている
   player: { x: 0, y: 16, shadow: 6, actor: true, look: true },
+  door: { x: -6, y: -1, z: 10 },
+  doorstep: { x: -6, y: 5 },
 };
