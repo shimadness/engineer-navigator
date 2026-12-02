@@ -120,8 +120,8 @@ export function spotPose(
   switch (kind) {
     case "sleep":
       return { x: f.x, y: f.y + 0.5, z: f.flat ? 1 : Math.round(f.h * 0.6), face: 0, sleep: true, approach: before };
-    case "sit":
-      return { x: f.x, y: f.y + f.d * 0.15, z: Math.round(f.h * 0.42), face: 0, sleep: false, approach: before };
+    case "sit": // 座面のうえ。床に敷くもの（ざぶとん）は上の面に 1 つ沈む
+      return { x: f.x, y: f.y + f.d * 0.15, z: f.flat ? Math.max(0, f.h - 1) : Math.round(f.h * 0.42), face: 0, sleep: false, approach: before };
     case "top":
       return { x: f.x, y: f.y + 0.5, z: f.h - 1, face: 0, sleep: false, approach: before };
     case "front":

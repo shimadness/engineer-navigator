@@ -38,6 +38,8 @@ export type ShopItem = {
   /** ラグ・ざぶとんなど「床に敷く」もの。常にペットより奥に描く */
   flat?: boolean;
   petSpot?: { kind: PetSpotKind; line: string }; // line=「{name}は…」のふるまい文
+  /** 3D を絵から押し出さず形をじかに組んだもの（scripts/furniture-shapes/<id>.ts）の外寸（ボクセル）。おすすめ配置の見積もりにも使う */
+  vox3d?: { w: number; d: number; h: number };
   /** リビング拡張キット: 家具ではなく「へやの広さ」を買う（値=到達レベル）。
    *  配置不可（zone/size はダミー。optional にすると clampFurniture 等に波及するため） */
   expand?: number;

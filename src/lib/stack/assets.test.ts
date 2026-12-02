@@ -39,6 +39,12 @@ describe("キャラの .vox がそろっている", () => {
   it("おかいもの家具（マイホームの箱庭）", () => {
     for (const i of SHOP_ITEMS.filter((i) => !i.expand)) expect(ok(furnitureVoxSrc(i.id).slice(1)), i.id).toBe(true);
   });
+  it("形をじかに組んだ家具の外寸が、定義の vox3d（おすすめ配置の見積もり）と同じ", () => {
+    for (const i of SHOP_ITEMS.filter((i) => i.vox3d)) {
+      const { vox } = parseVox(readFileSync(pub(furnitureVoxSrc(i.id).slice(1))));
+      expect({ w: vox.w, d: vox.d, h: vox.h }, i.id).toEqual(i.vox3d);
+    }
+  });
   it("デスクのガジェット（マイホームの箱庭）", () => {
     for (const g of GADGETS) expect(ok(gadgetVoxSrc(gadgetSprite(g)).slice(1)), g.id).toBe(true);
   });
