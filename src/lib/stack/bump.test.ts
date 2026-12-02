@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { BUMP, awayFrom, bumpPose, gapOf, nudgeAway, pairKey, project, wouldTouch, SQUASH_LEVELS } from "./index";
+import { BUMP, awayFrom, bumpAllowed, bumpPose, contactKind, gapOf, nudgeAway, pairKey, project, sidestep, wouldTouch, SQUASH_LEVELS } from "./index";
 
 const frames = (side: 1 | -1 = 1, look: "each" | "camera" = "each") =>
   Array.from({ length: 201 }, (_, i) => ({ ms: (BUMP.ms * i) / 200, ...bumpPose((BUMP.ms * i) / 200, side, look) }));
@@ -95,5 +95,51 @@ describe("ぶつかる判定", () => {
     let p = { x: 1, y: 0 };
     for (let i = 0; i < 20; i++) p = nudgeAway(p.x, p.y, 0, 0, 0.7);
     expect(Math.hypot(p.x, p.y)).toBeGreaterThan(BUMP.reach);
+  });
+});
+
+describe("かすめる／しっかりぶつかる", () => {
+  // 画面の向き 0: x が画面の横（触れる距離 reach）、y が奥行き（reachDepth）
+  it("正面どうし（おたがいに向かって歩いている）は しっかりぶつかる", () => {
+    expect(contactKind(10, 0, 1, 0, { x: -1, y: 0 })).toBe("bump");
+    // 少し斜めでも、向き合っていれば
+    expect(contactKind(10, 3, 1, 0.2, { x: -1, y: -0.2 })).toBe("bump");
+  });
+
+  it("止まっている子の真ん中へ歩いていけば しっかりぶつかる。端をかすめるだけなら よける", () => {
+    expect(contactKind(12, 0, 1, 0, null)).toBe("bump");
+    // 歩く線から 横に reach の半分以上ずれている（足もとが半分も重ならない）
+    expect(contactKind(10, BUMP.reachDepth * 0.6, 1, 0, null)).toBe("graze");
+    expect(contactKind(10, BUMP.reachDepth * 0.4, 1, 0, null)).toBe("bump");
+  });
+
+  it("境目は BUMP.solid の 1 か所", () => {
+    const at = (k: number) => contactKind(10, BUMP.reachDepth * k, 1, 0, null);
+    expect(at(BUMP.solid - 0.01)).toBe("bump");
+    expect(at(BUMP.solid + 0.01)).toBe("graze");
+  });
+
+  it("相手が後ろや真横にいるときは かすめるだけ（すれ違い・追いこし）", () => {
+    expect(contactKind(-10, 0, 1, 0, null)).toBe("graze");
+    expect(contactKind(0, 10, 1, 0, null)).toBe("graze");
+    // 同じ向きに並んで歩いている（正面どうしではない）
+    expect(contactKind(10, BUMP.reachDepth * 0.7, 1, 0, { x: 1, y: 0 })).toBe("graze");
+  });
+
+  it("よける向きは 歩く向きに直角で、相手から離れるほう", () => {
+    const s = sidestep(10, 5, 1, 0);
+    expect(s.x).toBeCloseTo(0);
+    expect(s.y).toBeCloseTo(-1);
+    const t = sidestep(10, -5, 1, 0);
+    expect(t.y).toBeCloseTo(1);
+  });
+});
+
+describe("しっかりぶつかる間", () => {
+  it("同じ 2 体は cooldown、部屋の中では roomGap に 1 回まで", () => {
+    expect(bumpAllowed(100000, 0, -Infinity)).toBe(true);
+    expect(bumpAllowed(100000, 100001, -Infinity)).toBe(false);
+    expect(bumpAllowed(100000, 0, 100000 - BUMP.roomGap + 1)).toBe(false);
+    expect(bumpAllowed(100000, 0, 100000 - BUMP.roomGap)).toBe(true);
   });
 });

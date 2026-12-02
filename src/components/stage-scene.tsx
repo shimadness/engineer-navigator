@@ -14,7 +14,8 @@
 //   occlusion が outline なら、今の向きで手前の家具の陰に入る所と、ほかの子のすぐそばを避けて行き先を選ぶ
 // - 仕草（item.temper で選びやすさが変わる）: 立ち止まったら 3 回に 1 回くらい、こっちを向いて きょろきょろ・のび〜・ぴょん…。
 //   道を歩くキャラ（item.route）も、ときどき立ち止まってする。中身は src/lib/stack/gesture.ts。まばたきは子ごとにずらす
-// - ぶつかる: 歩き回るキャラ同士は重ならない。近づきすぎたら止まって、ぼよーん → おっとっと → にこっ → 別々に歩く。
+// - ぶつかる: 歩き回るキャラ同士は重ならない。かすめるだけなら横によけて歩き続け、しっかりぶつかったら
+//   ぼよーん → おっとっと → にこっ → 別々に歩く。
 //   家具で休んでいる子・止められている子は押されない（ぶつかった側だけ）。中身は src/lib/stack/bump.ts
 // - 動かす（item.movable）: 指で引きずると onDrag に床の座標を渡す（保存は呼び出し側）
 // - 外から: control で笑わせる・立ち止まらせる・画面の位置を聞く
@@ -55,6 +56,9 @@ import {
   wouldTouch,
   nudgeAway,
   gapOf,
+  contactKind,
+  sidestep,
+  bumpAllowed,
   spotPose,
   STACK_STYLE,
   type Stack,
@@ -149,6 +153,8 @@ type Walker = {
   };
   /** 次に歩くとき、この向きへ行く（ぶつかった相手から離れる） */
   away?: { x: number; y: number };
+  /** かすめて よけている（t0 = よけ始め、last = 最後によけた時刻、side = よける向き）。BUMP.dodgeMs の間は よけた向きへ寄りながら歩く */
+  dodge?: { t0: number; last: number; side: { x: number; y: number } };
 };
 
 /** 閉じた折れ線の、各点までの道のり（最後は一周の長さ） */
@@ -498,6 +504,7 @@ export function StageScene(props: {
     };
     // ---- ぶつかる（src/lib/stack/bump.ts）: 重ならずに止まって、ぼよーん → おっとっと → にこっ → 別々に歩く ----
     const bumpCool = new Map<string, number>();
+    let roomBumpAt = -Infinity;
     /** 押されない子（家具で休んでいる・止められている・笑っている） */
     const fixed = (id: string, o: Walker, now: number) =>
       o.mode === "rest" || o.holdUntil > now || (smileUntil.get(id) ?? 0) > now;
@@ -516,19 +523,34 @@ export function StageScene(props: {
         bump: { t0: now, from: { x: w.x, y: w.y }, away, face: faceOf(o.x - w.x, o.y - w.y), side, look },
       });
     };
-    /** 歩いていた id が、oid に近づきすぎた */
-    const collide = (id: string, w: Walker, oid: string, o: Walker, now: number) => {
+    /** 歩いていた id が、oid に触れるほど近づいた。かすめるだけなら横によけて歩き続け、しっかりぶつかったら よろける */
+    const collide = (id: string, w: Walker, oid: string, o: Walker, now: number, hx: number, hy: number, step: number) => {
       const key = pairKey(id, oid);
-      if ((bumpCool.get(key) ?? 0) > now || o.bump) {
-        // さっきぶつかった 2 体（か、相手がよろけている最中）: ぶつからずに止まって、離れる向きへ歩き直す
-        Object.assign(w, { mode: "idle", spot: undefined, tx: w.x, ty: w.y, walks: Math.max(1, w.walks), until: now + rnd(300, 700), away: awayFrom(w.x, w.y, o.x, o.y) });
+      const walking = (o.mode === "walk" || o.mode === "go") && !o.bump;
+      const kind = contactKind(o.x - w.x, o.y - w.y, hx, hy, walking ? { x: o.tx - o.x, y: o.ty - o.y } : null, dirRef.current);
+      if (kind === "bump" && bumpAllowed(now, bumpCool.get(key) ?? 0, roomBumpAt) && !o.bump) {
+        bumpCool.set(key, now + BUMP.ms + BUMP.cooldown);
+        roomBumpAt = now;
+        const look = Math.random() < 0.5 ? "each" : "camera";
+        startBump(w, o, now, 1, look);
+        // 休んでいる子・止められている子は押されない（ぶつかった側だけがよろける）
+        if (!fixed(oid, o, now)) startBump(o, w, now, -1, look);
         return;
       }
-      bumpCool.set(key, now + BUMP.ms + BUMP.cooldown);
-      const look = Math.random() < 0.5 ? "each" : "camera";
-      startBump(w, o, now, 1, look);
-      // 休んでいる子・止められている子は押されない（ぶつかった側だけがよろける）
-      if (!fixed(oid, o, now)) startBump(o, w, now, -1, look);
+      // かすめる（か、さっきぶつかったばかり）: 少し横によけて、そのまま歩き続ける
+      const sd = sidestep(o.x - w.x, o.y - w.y, hx, hy);
+      const stuck = !!w.dodge && now - w.dodge.last < BUMP.dodgeMs && now - w.dodge.t0 > BUMP.dodgeGiveUp;
+      for (const fwd of stuck ? [] : [0.5, 0]) {
+        const nx = w.x + (sd.x + hx * fwd) * step,
+          ny = w.y + (sd.y + hy * fwd) * step;
+        if (!inWalk(nx, ny) || !clear(w.x, w.y, nx, ny) || blocker(id, w, nx, ny)) continue;
+        w.dodge = { t0: w.dodge && now - w.dodge.last < BUMP.dodgeMs ? w.dodge.t0 : now, last: now, side: sd };
+        Object.assign(w, { x: nx, y: ny });
+        return;
+      }
+      // よけられない（壁ぎわ・家具のすき間）・よけ続けても抜けられない: 止まって、離れる向きへ歩き直す
+      w.dodge = undefined;
+      Object.assign(w, { mode: "idle", spot: undefined, tx: w.x, ty: w.y, walks: Math.max(1, w.walks), until: now + rnd(300, 700), away: awayFrom(w.x, w.y, o.x, o.y) });
     };
     /** ぶつかる相手になるか（道を歩く子・キャットタワーのてっぺんなど高い所で休んでいる子は除く） */
     const near = (w: Walker, o: Walker) => o.mode !== "route" && Math.abs(o.z - w.z) <= 6;
@@ -698,16 +720,31 @@ export function StageScene(props: {
           dy = w.ty - w.y,
           d = Math.hypot(dx, dy),
           step = WALK_SPEED * dt;
-        // ほかの子に近づきすぎるなら、重ならずに止まって ぶつかる
-        const next = d > step ? { x: w.x + (dx / d) * step, y: w.y + (dy / d) * step } : { x: w.tx, y: w.ty };
+        // かすめた直後は、よけた向きへ寄りながら歩く
+        let hx = dx / d,
+          hy = dy / d;
+        const veer = !!w.dodge && now - w.dodge.last < BUMP.dodgeMs;
+        if (veer && w.dodge) {
+          const vx = hx + w.dodge.side.x,
+            vy = hy + w.dodge.side.y,
+            vl = Math.hypot(vx, vy) || 1;
+          [hx, hy] = [vx / vl, vy / vl];
+        }
+        // ほかの子に触れるほど近づくなら、重ならないように よける か ぶつかる
+        const next = d > step ? { x: w.x + hx * step, y: w.y + hy * step } : { x: w.tx, y: w.ty };
         const hit = blocker(id, w, next.x, next.y);
         if (hit) {
-          collide(id, w, hit[0], hit[1], now);
+          collide(id, w, hit[0], hit[1], now, dx / d, dy / d, step);
           continue;
         }
         if (d > step) {
-          w.x += (dx / d) * step;
-          w.y += (dy / d) * step;
+          if (veer && (!inWalk(next.x, next.y) || !clear(w.x, w.y, next.x, next.y))) {
+            // 寄った先が壁・家具なら、寄るのをやめて まっすぐ歩く
+            w.dodge = undefined;
+            continue;
+          }
+          w.x = next.x;
+          w.y = next.y;
           continue;
         }
         w.x = w.tx;
