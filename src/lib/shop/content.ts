@@ -634,6 +634,7 @@ export const SHOP_ITEMS: ShopItem[] = [
     series: "midori",
     zone: "floor",
     size: 14,
+    vox3d: { w: 19, d: 9, h: 14 },
     petSpot: { kind: "sleep", line: "ハンモックで ゆらゆら おひるね中" },
     sprite: [
       "............",
