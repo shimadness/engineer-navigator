@@ -532,6 +532,7 @@ export const SHOP_ITEMS: ShopItem[] = [
     series: "washitsu",
     zone: "floor",
     size: 7,
+    vox3d: { w: 15, d: 15, h: 3 },
     flat: true,
     petSpot: { kind: "sit", line: "ざぶとんのうえで ちょこん" },
     sprite: [
