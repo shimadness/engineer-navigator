@@ -21,6 +21,7 @@
 import { useEffect, useMemo, useRef, useState, useTransition } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { useTimeout } from "@/lib/hooks/use-timeout";
 import { arrangeFurniture, petPet, feedPet, moveFurniture, stowFurniture, type FeedResult } from "./actions";
 import { PET_SIZE } from "@/lib/home/scene";
 import {
@@ -66,6 +67,8 @@ export type LivingFurniture = { itemId: string; x: number; y: number; z: number 
 const SERVE_IN = { dish: 560, hand: 700, together: 620 };
 const BITE_MS = 300; // 一口の間隔（3口で完食）
 const BOW_MS = 1000;
+/** 下の帯（ごはんの結果）を出しておく時間。食べる演出（最長 3.5 秒ほど）が終わってから少し残す */
+const LOG_MS = 5000;
 
 function affectionTier(a: number): string {
   if (a >= 15) return "かぞく";
@@ -139,6 +142,14 @@ export function LivingScene(props: {
   const [chatLeft, setChatLeft] = useState(0);
   const [serving, setServing] = useState<Serving | null>(null);
   const [log, setLog] = useState<string | null>(null);
+  // 下の帯は LOG_MS で消す（続けてあげたら、新しい帯から数え直す）
+  const { schedule } = useTimeout();
+  const logTimer = useRef<(() => void) | null>(null);
+  const showLog = (text: string) => {
+    logTimer.current?.();
+    setLog(text);
+    logTimer.current = schedule(() => setLog(null), LOG_MS);
+  };
   const [, startTransition] = useTransition();
   // サーバーアクション後の再レンダーで新入りペット・購入家具を反映（props→state同期）。
   // refはrender中に読めない(react-hooks/refs)ため前回キーもstateで持つ
@@ -409,14 +420,14 @@ export function LivingScene(props: {
         setStocks((ss) =>
           ss.map((s) => (s.foodId === foodId ? { ...s, count: r.remaining } : s))
         );
-        setLog(
+        showLog(
           r.discovered
             ? `${r.message} 好物を見つけた！（おせわメニューに♥で記録した）`
             : `${r.message} なつき度 +${r.gain}`
         );
         playServe(petId, foodId, r);
       } catch (e) {
-        setLog(e instanceof Error ? e.message : "ごはんをあげられませんでした");
+        showLog(e instanceof Error ? e.message : "ごはんをあげられませんでした");
       }
     });
   };
