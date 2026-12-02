@@ -12,6 +12,8 @@
 // - 寄る（layout.zoomable）: ＋ −・ピンチだけ。寄ったらドラッグで見回す（キャラをタップしても寄らない）
 // - 歩き回る（item.wander）: 家具をよけて歩き、ときどき spot のある家具で休む（寝る・座る・てっぺん・前・横）。
 //   occlusion が outline なら、今の向きで手前の家具の陰に入る所と、ほかの子のすぐそばを避けて行き先を選ぶ
+// - 仕草（item.temper で選びやすさが変わる）: 立ち止まったら 3 回に 1 回くらい、こっちを向いて きょろきょろ・のび〜・ぴょん…。
+//   道を歩くキャラ（item.route）も、ときどき立ち止まってする。中身は src/lib/stack/gesture.ts。まばたきは子ごとにずらす
 // - 動かす（item.movable）: 指で引きずると onDrag に床の座標を渡す（保存は呼び出し側）
 // - 外から: control で笑わせる・立ち止まらせる・画面の位置を聞く
 
@@ -39,6 +41,11 @@ import {
   hiddenMask,
   turnDir,
   faceOf,
+  pickGesture,
+  gesturePose,
+  blinkAt,
+  seedOf,
+  GESTURE_MS,
   spotPose,
   STACK_STYLE,
   type Stack,
@@ -48,6 +55,7 @@ import {
   type Placed,
   type Expr,
   type Step,
+  type GestureId,
 } from "@/lib/stack";
 import {
   loadStackModel,
@@ -119,6 +127,8 @@ type Walker = {
   /** 道を歩くキャラ（item.route）: 歩いた道のり・道の区切りの長さ・足あと */
   dist?: number;
   trail?: { x: number; y: number }[];
+  /** 立ち止まっている間の仕草（src/lib/stack/gesture.ts）。t0 = 始めた時刻 */
+  gesture?: { id: GestureId; t0: number };
 };
 
 /** 閉じた折れ線の、各点までの道のり（最後は一周の長さ） */
@@ -151,6 +161,8 @@ function along(pts: { x: number; y: number }[], s: number) {
 }
 /** 足あとの間隔（ボクセル） */
 const TRAIL_STEP = 3;
+/** 道を歩くキャラが、仕草をするか考える間（ms）。3 回に 1 回くらいするので、30 秒に 1 回ほど立ち止まる */
+const ROUTE_GESTURE_GAP = [8000, 14000] as const;
 
 export type StageControl = {
   /** そのキャラを笑わせて跳ねさせる */
@@ -457,6 +469,13 @@ export function StageScene(props: {
       w.mode = mode;
       w.face = faceOf(tx - w.x, ty - w.y);
     };
+    // 立ち止まったとき、3 回に 1 回くらい仕草をする（性格で選ぶ）。する間は止まっている時間をのばす
+    const startGesture = (id: string, w: Walker, now: number, longIdle = false) => {
+      const g = pickGesture(items.get(id)?.temper, Math.random, longIdle);
+      if (!g) return;
+      w.gesture = { id: g, t0: now };
+      w.until = Math.max(w.until, now + GESTURE_MS[g] + 400);
+    };
     const avoid = () => L.occlusion === "outline";
     // 今の向きで、その子が (x, y, z) に立ったとき、体のどれだけが手前の物に隠れるか（0〜1）。
     // 前の絵（placed）のその子の絵の大きさで見積もる。まだ描いていなければ 0
@@ -529,9 +548,11 @@ export function StageScene(props: {
         home && free.some((i) => i.id === home) ? home : free.length ? free[Math.floor(rnd(0, free.length))].id : null;
       const pose = spot ? poseAt(spot) : null;
       if (!spot || !pose) {
+        const now = performance.now();
         w.mode = "idle";
         w.walks = Math.floor(rnd(2, 4));
-        w.until = performance.now() + rnd(2000, 4000);
+        w.until = now + rnd(2000, 4000);
+        startGesture(id, w, now, true);
         return;
       }
       w.spot = spot;
@@ -539,9 +560,25 @@ export function StageScene(props: {
     };
     const stepWalkers = (now: number, dt: number) => {
       for (const [id, w] of walkers) {
-        if ((smileUntil.get(id) ?? 0) > now || w.holdUntil > now) continue;
+        if ((smileUntil.get(id) ?? 0) > now || w.holdUntil > now) {
+          w.gesture = undefined; // 笑う・止められるときは仕草をやめる
+          continue;
+        }
+        if (w.gesture) {
+          if (now - w.gesture.t0 < GESTURE_MS[w.gesture.id]) continue;
+          // 仕草のあとは、こっちを向いたまま（次に歩き出すまで顔が見える）
+          w.gesture = undefined;
+          w.face = (STACK_STYLE.dirs - dirRef.current) % STACK_STYLE.dirs;
+        }
         const r = w.mode === "route" ? items.get(id)?.route : undefined;
         if (r) {
+          // ときどき立ち止まって仕草をする
+          if (!w.until) w.until = now + rnd(...ROUTE_GESTURE_GAP);
+          else if (now > w.until) {
+            w.until = now + rnd(...ROUTE_GESTURE_GAP);
+            startGesture(id, w, now);
+            if (w.gesture) continue;
+          }
           // 決まった道を歩き続ける。足あとは TRAIL_STEP ごとに、左右交互に少しずらして残す
           const before = w.dist ?? 0;
           w.dist = before + r.speed * dt;
@@ -585,6 +622,7 @@ export function StageScene(props: {
           w.walks--;
           w.mode = "idle";
           w.until = now + rnd(800, 2600);
+          startGesture(id, w, now);
         } else {
           // 家具に着いた: その家具のくつろぎ方で休む
           const pose = w.spot ? poseAt(w.spot) : null;
@@ -765,13 +803,17 @@ export function StageScene(props: {
         if (l.model) {
           const smiling = !still && (smileUntil.get(it.id) ?? 0) > now;
           const held = !!w && w.holdUntil > now;
-          const expr: Expr = still ? "n" : smiling ? "s" : w?.sleep ? "b" : t % 3.1 > 2.95 ? "b" : "n";
-          const moving = !!w && !still && (w.mode === "walk" || w.mode === "go" || w.mode === "route") && !smiling && !held;
-          st = modelStack(l.model, (moving ? Math.floor(t / 0.13) % 4 : -1) as Step, expr, pals.get(it.id));
-          // 笑うとき・止められているときは、こちらを向く
+          // 仕草の姿（向き・伸び縮み・跳ね・顔）。まばたきは子ごとにずらす
+          const g = w?.gesture && !still && !smiling && !held ? gesturePose(w.gesture.id, now - w.gesture.t0) : null;
+          const expr: Expr = still ? "n" : smiling ? "s" : g ? g.expr : w?.sleep ? "b" : blinkAt(t, seedOf(it.id)) ? "b" : "n";
+          const moving = !!w && !still && !g && (w.mode === "walk" || w.mode === "go" || w.mode === "route") && !smiling && !held;
+          st = modelStack(l.model, (moving ? Math.floor(t / 0.13) % 4 : -1) as Step, expr, pals.get(it.id), g?.sq ?? 1);
+          // 笑うとき・止められているときは、こちらを向く。仕草は こっちを 0 とした向き
           if (smiling || held) d = 0;
+          else if (g && g.turn !== null) d = g.turn;
           else if (it.look && !w && !still) d += LOOK[Math.floor(t / 1.4) % LOOK.length];
           if (smiling) z += Math.abs(Math.sin((((smileUntil.get(it.id) ?? 0) - now) / 1200) * Math.PI * 2)) * 6;
+          if (g) z += g.up;
         }
         if (!st) return;
         const f = renderStack(st, { dir: turnDir(d, 0), pitch, line });

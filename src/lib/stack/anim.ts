@@ -217,21 +217,27 @@ function paintExpr(o: Vox, A: FaceInfo, expr: Expr, bob: number) {
   return o;
 }
 
-export function animate(v: Vox, A: FaceInfo, step: Step, expr: Expr, legs: boolean): Vox {
+/** 高さ方向に sq 倍する（1 未満で縮む・1 より大きいと伸びる） */
+function stretchZ(o: Vox, sq: number): Vox {
+  if (sq === 1) return o;
+  const r = new Vox(o.w, o.d, Math.ceil(o.h * sq)),
+    L = o.w * o.d;
+  for (let z = 0; z < r.h; z++) {
+    const zs = Math.floor((z + 0.5) / sq);
+    if (zs >= o.h) break;
+    r.c.set(o.c.subarray(zs * L, zs * L + L), z * L);
+    r.f.set(o.f.subarray(zs * L, zs * L + L), z * L);
+  }
+  return r;
+}
+
+/** sq = 仕草の伸び縮み（立っているときの のび・ぴょん。1 = そのまま） */
+export function animate(v: Vox, A: FaceInfo, step: Step, expr: Expr, legs: boolean, sq = 1): Vox {
   if (!legs || A.legTop < 0) {
     // 足のないキャラ：表情を描いてから、高さ方向に縮める／伸ばす（ぽよん）
     const o = paintExpr(v.clone(), A, expr, 0);
-    const sq = step === 0 || step === 2 ? 0.88 : step === 1 || step === 3 ? 1.08 : 1;
-    if (sq === 1) return o;
-    const r = new Vox(v.w, v.d, Math.ceil(v.h * sq)),
-      L = v.w * v.d;
-    for (let z = 0; z < r.h; z++) {
-      const zs = Math.floor((z + 0.5) / sq);
-      if (zs >= v.h) break;
-      r.c.set(o.c.subarray(zs * L, zs * L + L), z * L);
-      r.f.set(o.f.subarray(zs * L, zs * L + L), z * L);
-    }
-    return r;
+    const walk = step === 0 || step === 2 ? 0.88 : step === 1 || step === 3 ? 1.08 : 1;
+    return stretchZ(o, walk * sq);
   }
   const bob = step === 1 || step === 3 ? 1 : 0,
     sw = step === 0 ? 1 : step === 2 ? -1 : 0,
@@ -249,7 +255,7 @@ export function animate(v: Vox, A: FaceInfo, step: Step, expr: Expr, legs: boole
           if (bob && z === A.legTop) o.set(x, y + 2 + dy, z + 1, c, fl);
         } else o.set(x, y + 2, z + bob, c, fl);
       }
-  return paintExpr(o, A, expr, bob);
+  return stretchZ(paintExpr(o, A, expr, bob), sq);
 }
 
 /** 表示用に整えたキャラ。コマ（Stack）は使うときに作ってキャッシュする */
@@ -279,11 +285,11 @@ const palKey = (p: Palette) => {
   return k;
 };
 
-export function modelStack(m: Model, step: Step = -1, expr: Expr = "n", palette: Palette = m.palette): Stack {
-  const key = `${step}|${expr}|${palKey(palette)}`;
+export function modelStack(m: Model, step: Step = -1, expr: Expr = "n", palette: Palette = m.palette, sq = 1): Stack {
+  const key = `${step}|${expr}|${palKey(palette)}|${sq}`;
   let st = m.stacks.get(key);
   if (!st) {
-    st = bake(animate(m.vox, m.face, step, expr, m.legs), palette);
+    st = bake(animate(m.vox, m.face, step, expr, m.legs, sq), palette);
     m.stacks.set(key, st);
   }
   return st;

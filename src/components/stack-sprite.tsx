@@ -20,6 +20,8 @@ import {
   renderStack,
   frameBounds,
   STACK_STYLE,
+  blinkAt,
+  seedOf,
   type Model,
   type Expr,
   type Step,
@@ -85,8 +87,9 @@ export const themeSnapshot = () => document.documentElement.getAttribute("data-p
 export const themeServer = () => "";
 
 /** 時刻 t（秒）でのコマ。action ごとの動き */
-function pose(action: StackAction, t: number, baseDir: number): { dir: number; step: Step; expr: Expr } {
-  const blink = t % 3.2 > 3.05;
+function pose(action: StackAction, t: number, baseDir: number, seed = 0): { dir: number; step: Step; expr: Expr } {
+  // まばたきは絵ごとにずらす（並んだ子が一斉に目を閉じない）
+  const blink = blinkAt(t, seed);
   switch (action) {
     case "turn":
       return { dir: (baseDir + Math.floor(t / 0.32)) % STACK_STYLE.dirs, step: -1, expr: blink ? "b" : "n" };
@@ -198,8 +201,9 @@ export function StackSprite(props: {
       cv.style.left = `${snap(size / 2 - f.pivotX * scale)}px`;
       cv.style.top = `${snap(baseY - f.pivotY * scale)}px`;
     };
+    const seed = seedOf(src);
     const frameAt = (t: number) => {
-      const p = pose(action, t, dir);
+      const p = pose(action, t, dir, seed);
       const f = renderStack(stackOf(p.step, p.expr), { dir: p.dir, line: ink });
       draw(f, `${p.dir}|${p.step}|${p.expr}`);
     };
@@ -216,7 +220,7 @@ export function StackSprite(props: {
     };
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
-  }, [model, size, action, dir, paletteKey, line, theme, fitTo]);
+  }, [model, src, size, action, dir, paletteKey, line, theme, fitTo]);
 
   return (
     <div

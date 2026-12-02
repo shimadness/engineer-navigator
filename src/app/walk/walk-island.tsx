@@ -10,6 +10,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { StageScene, type StageControl } from "@/components/stage-scene";
 import type { StageItem, StageLayout } from "@/lib/home/stage";
+import type { Temper } from "@/lib/stack/gesture";
 import {
   W,
   H,
@@ -65,6 +66,8 @@ export function WalkIsland(props: {
   /** ペットの 3D（.vox） */
   petVox: string;
   petName: string;
+  /** 性格（立ち止まったときの仕草の選びやすさ） */
+  temper?: Temper;
   /** なでた回数（連番）。変わるたびに立ち止まって笑顔＋ハート */
   pettedAt: number;
   onPet: () => void;
@@ -124,6 +127,7 @@ export function WalkIsland(props: {
       y: lay.route[0].y,
       actor: true,
       shadow: 5,
+      temper: props.temper,
       route: { pts: lay.route, speed: WALK_SPEED_3D * props.speedMul, start: at0 * lay.lapLen },
     };
     const sky = lay.sky ?? skyBands(props.time, lay.biome);
@@ -142,7 +146,7 @@ export function WalkIsland(props: {
       sky: bandsCss(sky),
       items: [...lay.items.map((it) => (opened.includes(it.id) && AFTER_EVENT[it.src] ? { ...it, src: AFTER_EVENT[it.src] } : it)), pet],
     };
-  }, [lay, props.petVox, props.speedMul, props.time, startDir, opened, at0]);
+  }, [lay, props.petVox, props.temper, props.speedMul, props.time, startDir, opened, at0]);
 
   // ---- 歩いた道のりを見て、出会い・一周・演出を進める ----
   useEffect(() => {

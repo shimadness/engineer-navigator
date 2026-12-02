@@ -338,6 +338,7 @@ export function WalkScene(props: {
             key={dest ?? "auto"}
             petVox={petVox}
             petName={pet.name}
+            temper={pet.personality}
             pettedAt={petCount}
             onPet={petThePet}
             time={time}

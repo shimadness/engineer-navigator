@@ -2,6 +2,8 @@
 // 座標はボクセル単位で地面の中心が (0, 0)。x は右、y は手前。島の小道具の .vox は scripts/gen-stage-vox.ts が起こした原本。
 // 島に物を足すときはここに1行足す。マイホームの箱庭（リビング）の並べ方は src/lib/home/living3d.ts。
 
+import type { Temper } from "@/lib/stack/gesture";
+
 export type StageItem = {
   id: string;
   /** .vox の場所。"gen:" で始まるものはプログラムで起こす（部屋の床・壁など。src/lib/home/room3d.ts） */
@@ -31,6 +33,8 @@ export type StageItem = {
   attach?: string;
   /** キャラが床の上を歩き回る（layout.walk の範囲。家具はよける）。ときどき spot のある家具で休む */
   wander?: boolean;
+  /** キャラの性格（立ち止まったときの仕草の選びやすさ。src/lib/stack/gesture.ts）。省略時はふつう */
+  temper?: Temper;
   /** キャラが休みに行く家具（その子のお気に入り。無ければ空いている家具から選ぶ） */
   home?: string;
   /** 家具でのくつろぎ方（ペットが休みに来る）。sleep = 上で寝る / sit = 座る / top = てっぺん / watch = 横から見る / front = 前に陣取る */

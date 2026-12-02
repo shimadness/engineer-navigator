@@ -14,6 +14,7 @@ import { ROOM_FLOOR_H } from "./room3d";
 import { DESK_GEOM, X_MAX, X_MIN, ZONES, clampToZones, type DeskTier } from "./scene";
 import { gadgetSprite, type Gadget } from "@/lib/dungeon/content";
 import { petVoxSrc } from "@/lib/stack/assets";
+import { speciesById } from "@/lib/pets/species";
 
 /** デスクの部屋の床（ボクセル）。リビングの「拡張なし」と同じ広さ */
 export const DESK_ROOM = { w: 96, d: 64 } as const;
@@ -184,6 +185,7 @@ export function deskLayout(input: DeskInput): StageLayout {
       shadow: 6,
       actor: true,
       wander: true,
+      temper: speciesById(input.visitor.speciesId)?.personality,
     });
   return {
     ground: `gen:floor:${input.floorId}:${DESK_ROOM.w}x${DESK_ROOM.d}`,

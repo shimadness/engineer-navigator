@@ -13,6 +13,7 @@ import { LIVING_X_MAX, LIVING_X_MIN, LIVING_ZONES, SHELF_SEGMENTS, clampFurnitur
 import { ROOM_FLOOR_H, ROOM_WALL_H } from "./room3d";
 import { shopItemById, type ShopItem } from "@/lib/shop/content";
 import { petVoxSrc } from "@/lib/stack/assets";
+import { speciesById } from "@/lib/pets/species";
 import { LIVING_START_DIR } from "./enter";
 
 /** へやの広さ 3 段（拡張なし・拡張 1・拡張 2）→ 床の大きさ（ボクセル） */
@@ -153,6 +154,7 @@ export function livingLayout(input: LivingInput): StageLayout {
       shadow: 6,
       actor: true,
       wander: true,
+      temper: speciesById(p.speciesId)?.personality,
       home: homeOf.get(p.id),
     });
   });
