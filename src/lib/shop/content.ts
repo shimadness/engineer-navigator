@@ -584,6 +584,7 @@ export const SHOP_ITEMS: ShopItem[] = [
     series: "washitsu",
     zone: "wall",
     size: 6,
+    vox3d: { w: 9, d: 1, h: 15 },
     sprite: [
       "....kkkk....",
       "...knnnnk...",
