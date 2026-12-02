@@ -267,6 +267,7 @@ export const SHOP_ITEMS: ShopItem[] = [
     series: "kutsurogi",
     zone: "floor",
     size: 10,
+    vox3d: { w: 13, d: 11, h: 18 },
     petSpot: { kind: "top", line: "キャットタワーのてっぺんが きょうの特等席" },
     sprite: [
       "..nnnnnn....",
