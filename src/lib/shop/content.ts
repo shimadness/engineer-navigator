@@ -167,6 +167,7 @@ export const SHOP_ITEMS: ShopItem[] = [
     series: "hajimete",
     zone: "floor",
     size: 16,
+    vox3d: { w: 23, d: 15, h: 1 },
     flat: true,
     petSpot: { kind: "sleep", line: "ラグのうえで まるくなって おひるね中" },
     sprite: [
