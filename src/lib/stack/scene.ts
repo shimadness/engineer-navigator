@@ -106,7 +106,7 @@ export function faceOf(mx: number, my: number, dirs = STACK_STYLE.dirs) {
 }
 
 /** 家具でくつろぐキャラの居場所（家具の足元の中心 x, y と大きさ w・d・h から）。z は床からの高さ */
-export type SpotKind = "sleep" | "sit" | "top" | "watch" | "front";
+export type SpotKind = "sleep" | "sit" | "top" | "watch" | "front" | "view";
 export function spotPose(
   kind: SpotKind,
   f: { x: number; y: number; w: number; d: number; h: number; flat?: boolean; onWall?: boolean },
@@ -126,6 +126,12 @@ export function spotPose(
       return { x: f.x, y: f.y + 0.5, z: f.h - 1, face: 0, sleep: false, approach: before };
     case "front":
       return { ...before, z: 0, face: 4, sleep: false, approach: before };
+    case "view": {
+      // 画面を見る（テレビ）: 前の左のかどの横から、ななめに見る。真ん前に座ると、背の高い子では画面が隠れる。
+      // 最初の向き（1）と正面（0）では、子が画面の左に並び、画面は隠れない
+      const p = { x: f.x - Math.round(f.w / 2) - 4, y: f.y + f.d / 2 + 6 };
+      return { ...p, z: 0, face: faceOf(f.x - p.x, f.y - p.y), sleep: false, approach: p };
+    }
     case "watch": {
       const p = { x: f.x - f.w / 2 - 6, y: f.y + 2 };
       return { ...p, z: 0, face: faceOf(1, 0), sleep: false, approach: p };

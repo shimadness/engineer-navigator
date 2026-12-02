@@ -46,6 +46,10 @@ import { foodSrc } from "@/lib/home/food3d";
 import { ArrangeButtons, RoomCorner, ViewToggle, useRoomView } from "./room-view";
 import { ARRIVE_CLEAN, LIVING_START_DIR, backToIslandHref, roomDirFromIsland, roomDoor } from "@/lib/home/enter";
 import { autoLiving, type LivingPiece, type Pos } from "@/lib/home/autolayout";
+import { TV_SCREENS, createTvGimmick } from "@/lib/home/furniture-gimmick";
+
+/** 家具のタップを見分ける時計（押した時刻・離した時刻。イベントの中でだけ呼ぶ） */
+const clock = () => performance.now();
 
 // 2D / 3D の切り替え（見る人ごとに覚える）
 const VIEW_KEY = "living-view";
@@ -123,6 +127,12 @@ export function LivingScene(props: {
     if (props.arrive) window.history.replaceState(window.history.state, "", ARRIVE_CLEAN.home);
   }, [props.arrive]);
   const stageRef = useRef<StageControl>(null);
+  // 家具のギミック（テレビ: ペットが前で休むと番組が流れる。タップでチャンネルを変える）
+  const [gimmick] = useState(() =>
+    createTvGimmick((id) => (id.startsWith("furn:") ? TV_SCREENS[id.slice(5)] : undefined)),
+  );
+  // 家具を押してすぐ離した（動かさなかった）ら、タップとしてギミックに渡す
+  const pressRef = useRef<{ id: string; x: number; y: number; t: number } | null>(null);
   // 3D でハート・ごはんの器を出す位置（ペットの足元の画面の位置。出した時点で決める）
   const [mark3d, setMark3d] = useState<{ petId: string; x: number; y: number; h: number } | null>(null);
   const sceneRef = useRef<HTMLDivElement>(null);
@@ -226,6 +236,7 @@ export function LivingScene(props: {
     const def = shopItemById(itemId);
     if (!def) return;
     if (d.phase === "start") {
+      pressRef.current = { id: d.id, x: d.clientX, y: d.clientY, t: clock() };
       setDragging(itemId);
       return;
     }
@@ -234,6 +245,18 @@ export function LivingScene(props: {
       setFurniture((cur) =>
         cur.map((f) => (f.itemId === itemId ? { ...f, ...fromRoom(def, d.floor.x, d.floor.y, size3d, f.y) } : f)),
       );
+      return;
+    }
+    const press = pressRef.current;
+    pressRef.current = null;
+    if (
+      press?.id === d.id &&
+      Math.hypot(d.clientX - press.x, d.clientY - press.y) < 8 &&
+      clock() - press.t < 500 &&
+      gimmick.tap(d.id, clock())
+    ) {
+      setDragging(null);
+      setOverBox(false);
       return;
     }
     onFurnUp(d, itemId);
@@ -652,6 +675,7 @@ export function LivingScene(props: {
             stageRef.current?.hold(id, 8000);
           }}
           onDrag={onStageDrag}
+          gimmick={gimmick}
           intro={props.arrive ? roomDoor(layout3d.room!, layout3d.groundZ) : undefined}
           onFlying={setMoving}
         />

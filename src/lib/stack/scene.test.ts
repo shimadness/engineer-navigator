@@ -126,6 +126,12 @@ describe("場面の並べ方", () => {
     expect(spotPose("front", sofa)).toMatchObject({ z: 0, face: 4 });
     expect(spotPose("front", sofa).y).toBeGreaterThan(5);
     expect(spotPose("watch", sofa).x).toBeLessThan(-10);
+    // 画面を見る: 前の左のかどの横の床から、ななめうしろ向きに家具を見る（真ん前には座らない）
+    const tv = spotPose("view", sofa);
+    expect(tv).toMatchObject({ z: 0, sleep: false });
+    expect(tv.x).toBeLessThan(-sofa.w / 2);
+    expect(tv.y).toBeGreaterThan(sofa.d / 2);
+    expect([4, 5]).toContain(tv.face);
     // 壁のものは、その前の床から見上げる
     expect(spotPose("watch", { ...sofa, onWall: true })).toMatchObject({ z: 0, face: 4 });
   });
