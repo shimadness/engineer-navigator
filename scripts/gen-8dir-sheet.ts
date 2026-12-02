@@ -2,6 +2,7 @@
 //   npx tsx scripts/gen-8dir-sheet.ts --out <dir>                    → <dir>/<群>.png（10 行ずつ分ける）と <dir>/strips/（--out 省略時は OS の一時フォルダ）
 //   npx tsx scripts/gen-8dir-sheet.ts pets npc --out <dir>           → その群だけ（pets / enemies / avatar / npc / aliens）
 //   npx tsx scripts/gen-8dir-sheet.ts --out <after> --compare <before> → 変わったキャラだけ、前（上）と後（下）を並べた <群>-compare.png も作る
+//   npx tsx scripts/gen-8dir-sheet.ts pets --only a,b --with 削り出し=<dir> → 各キャラの下に <dir>/<id>.vox の行を足す（--with は何度でも。試作の見比べ用）
 // 今の .vox を、アプリと同じ描き方（足なし・ふつうの顔）で描く。--scale で拡大（既定 6）。--expr b|s で表情違い。
 // 文字は Playwright（E2E と同じ）で HTML を撮って入れる。<dir>/strips/<群>/<id>.png は 1 行分の絵で、--compare の前の絵になる。
 
@@ -28,7 +29,15 @@ const OUT = path.resolve(opt("--out") ?? path.join(tmpdir(), "8dir-sheet"));
 const BEFORE = opt("--compare") ? path.resolve(opt("--compare") as string) : null;
 const SCALE = Number(opt("--scale") ?? 6);
 const EXPR = (opt("--expr") ?? "n") as Expr;
-const valued = new Set(["--out", "--compare", "--scale", "--expr"]);
+const valued = new Set(["--out", "--compare", "--scale", "--expr", "--only", "--with"]);
+const ONLY = opt("--only")?.split(",");
+/** 見比べる別の .vox の置き場所（ラベル=フォルダ） */
+const WITH = args
+  .flatMap((a, i) => (a === "--with" ? [args[i + 1]] : []))
+  .map((s) => {
+    const [label, dir] = s.split("=");
+    return { label, dir: path.resolve(dir) };
+  });
 const picked = args.filter((a, i) => !a.startsWith("--") && !valued.has(args[i - 1]));
 
 type Char = { id: string; name: string; src: string };
@@ -55,7 +64,7 @@ const DIRS = ["0° 正面", "45°", "90° 横", "135°", "180° うしろ", "225
 
 /** 8 方向を、足もとをそろえて共通の枠で切り抜き、横 1 列の PNG にする */
 function strip(src: string): Buffer {
-  const { vox, palette } = parseVox(readFileSync(path.join(ROOT, "public", src)));
+  const { vox, palette } = parseVox(readFileSync(path.isAbsolute(src) && existsSync(src) ? src : path.join(ROOT, "public", src)));
   const m = prepareModel(vox, palette, { legs: false });
   const fs: Frame[] = [0, 1, 2, 3, 4, 5, 6, 7].map((dir) => renderStack(modelStack(m, -1, EXPR), { dir }));
   let x0 = 1e9,
@@ -77,7 +86,7 @@ function strip(src: string): Buffer {
 }
 const pngSize = (b: Buffer) => ({ w: b.readUInt32BE(16), h: b.readUInt32BE(20) });
 
-type Row = { c: Char; png: Buffer; tag?: "前" | "後" };
+type Row = { c: Char; png: Buffer; tag?: string };
 function html(title: string, rows: Row[]) {
   const tr = rows
     .map(({ c, png, tag }) => {
@@ -88,7 +97,7 @@ function html(title: string, rows: Row[]) {
         (_, i) =>
           `<td><div style="width:${cw * SCALE}px;height:${h * SCALE}px;background:url(${url}) ${-i * cw * SCALE}px 0/${w * SCALE}px ${h * SCALE}px"></div></td>`,
       ).join("");
-      return `<tr class="${tag === "後" ? "after" : ""}"><th>${c.name}<small>${c.id}</small>${tag ? `<em>${tag}</em>` : ""}</th>${cells}</tr>`;
+      return `<tr class="${tag && tag !== "前" && tag !== "今" ? "after" : ""}"><th>${c.name}<small>${c.id}</small>${tag ? `<em>${tag}</em>` : ""}</th>${cells}</tr>`;
     })
     .join("\n");
   return `<!doctype html><meta charset=utf-8><style>
@@ -119,16 +128,24 @@ async function main() {
     await page.screenshot({ path: file, fullPage: true });
     console.log(path.relative(ROOT, file).startsWith("..") ? file : path.relative(ROOT, file));
   };
-  const PER = 10;
+  const PER = WITH.length ? (WITH.length + 1) * 4 : 10;
   for (const [g, def] of Object.entries(GROUPS)) {
     if (picked.length && !picked.includes(g)) continue;
     const dir = path.join(OUT, "strips", g);
     mkdirSync(dir, { recursive: true });
-    const rows: Row[] = def.chars().map((c) => {
-      const png = strip(c.src);
-      writeFileSync(path.join(dir, `${c.id}.png`), png);
-      return { c, png };
-    });
+    const rows: Row[] = def
+      .chars()
+      .filter((c) => !ONLY || ONLY.includes(c.id))
+      .flatMap((c) => {
+        const png = strip(c.src);
+        writeFileSync(path.join(dir, `${c.id}.png`), png);
+        const extra = WITH.filter((w) => existsSync(path.join(w.dir, `${c.id}.vox`))).map((w) => ({
+          c,
+          png: strip(path.join(w.dir, `${c.id}.vox`)),
+          tag: w.label,
+        }));
+        return [{ c, png, tag: WITH.length ? "今" : undefined }, ...extra];
+      });
     const parts = Math.ceil(rows.length / PER);
     for (let i = 0; i < parts; i++) {
       const sub = rows.slice(Math.ceil((rows.length / parts) * i), Math.ceil((rows.length / parts) * (i + 1)));
@@ -136,7 +153,7 @@ async function main() {
     }
     if (!BEFORE) continue;
     const changed: Row[] = [];
-    for (const r of rows) {
+    for (const r of rows.filter((x) => !WITH.length || x.tag === "今")) {
       const f = path.join(BEFORE, "strips", g, `${r.c.id}.png`);
       if (!existsSync(f)) continue;
       const before = readFileSync(f);

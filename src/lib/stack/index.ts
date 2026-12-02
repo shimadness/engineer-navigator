@@ -8,3 +8,4 @@ export * from "./charmap";
 export * from "./pixels";
 export { STACK_STYLE } from "./style";
 export * from "./scene";
+export * from "./carve";
