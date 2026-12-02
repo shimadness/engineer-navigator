@@ -5,6 +5,7 @@ export * from "./vox-file";
 export * from "./render";
 export * from "./anim";
 export * from "./gesture";
+export * from "./bump";
 export * from "./charmap";
 export * from "./pixels";
 export { STACK_STYLE } from "./style";

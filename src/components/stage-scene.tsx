@@ -14,6 +14,8 @@
 //   occlusion が outline なら、今の向きで手前の家具の陰に入る所と、ほかの子のすぐそばを避けて行き先を選ぶ
 // - 仕草（item.temper で選びやすさが変わる）: 立ち止まったら 3 回に 1 回くらい、こっちを向いて きょろきょろ・のび〜・ぴょん…。
 //   道を歩くキャラ（item.route）も、ときどき立ち止まってする。中身は src/lib/stack/gesture.ts。まばたきは子ごとにずらす
+// - ぶつかる: 歩き回るキャラ同士は重ならない。近づきすぎたら止まって、ぼよーん → おっとっと → にこっ → 別々に歩く。
+//   家具で休んでいる子・止められている子は押されない（ぶつかった側だけ）。中身は src/lib/stack/bump.ts
 // - 動かす（item.movable）: 指で引きずると onDrag に床の座標を渡す（保存は呼び出し側）
 // - 外から: control で笑わせる・立ち止まらせる・画面の位置を聞く
 
@@ -46,6 +48,13 @@ import {
   blinkAt,
   seedOf,
   GESTURE_MS,
+  BUMP,
+  bumpPose,
+  pairKey,
+  awayFrom,
+  wouldTouch,
+  nudgeAway,
+  gapOf,
   spotPose,
   STACK_STYLE,
   type Stack,
@@ -129,6 +138,17 @@ type Walker = {
   trail?: { x: number; y: number }[];
   /** 立ち止まっている間の仕草（src/lib/stack/gesture.ts）。t0 = 始めた時刻 */
   gesture?: { id: GestureId; t0: number };
+  /** ほかの子にぶつかって よろけている（src/lib/stack/bump.ts）。from から away へ押し戻される。face = 相手のほうの向き */
+  bump?: {
+    t0: number;
+    from: { x: number; y: number };
+    away: { x: number; y: number };
+    face: number;
+    side: 1 | -1;
+    look: "each" | "camera";
+  };
+  /** 次に歩くとき、この向きへ行く（ぶつかった相手から離れる） */
+  away?: { x: number; y: number };
 };
 
 /** 閉じた折れ線の、各点までの道のり（最後は一周の長さ） */
@@ -476,6 +496,48 @@ export function StageScene(props: {
       w.gesture = { id: g, t0: now };
       w.until = Math.max(w.until, now + GESTURE_MS[g] + 400);
     };
+    // ---- ぶつかる（src/lib/stack/bump.ts）: 重ならずに止まって、ぼよーん → おっとっと → にこっ → 別々に歩く ----
+    const bumpCool = new Map<string, number>();
+    /** 押されない子（家具で休んでいる・止められている・笑っている） */
+    const fixed = (id: string, o: Walker, now: number) =>
+      o.mode === "rest" || o.holdUntil > now || (smileUntil.get(id) ?? 0) > now;
+    const inWalk = (x: number, y: number) => {
+      const A = L.walk;
+      return !A || (x >= A.x0 && x <= A.x1 && y >= A.y0 && y <= A.y1);
+    };
+    const startBump = (w: Walker, o: Walker, now: number, side: 1 | -1, look: "each" | "camera") => {
+      const away = awayFrom(w.x, w.y, o.x, o.y, side > 0 ? 0 : Math.PI);
+      Object.assign(w, {
+        gesture: undefined,
+        spot: undefined,
+        mode: "idle",
+        tx: w.x,
+        ty: w.y,
+        bump: { t0: now, from: { x: w.x, y: w.y }, away, face: faceOf(o.x - w.x, o.y - w.y), side, look },
+      });
+    };
+    /** 歩いていた id が、oid に近づきすぎた */
+    const collide = (id: string, w: Walker, oid: string, o: Walker, now: number) => {
+      const key = pairKey(id, oid);
+      if ((bumpCool.get(key) ?? 0) > now || o.bump) {
+        // さっきぶつかった 2 体（か、相手がよろけている最中）: ぶつからずに止まって、離れる向きへ歩き直す
+        Object.assign(w, { mode: "idle", spot: undefined, tx: w.x, ty: w.y, walks: Math.max(1, w.walks), until: now + rnd(300, 700), away: awayFrom(w.x, w.y, o.x, o.y) });
+        return;
+      }
+      bumpCool.set(key, now + BUMP.ms + BUMP.cooldown);
+      const look = Math.random() < 0.5 ? "each" : "camera";
+      startBump(w, o, now, 1, look);
+      // 休んでいる子・止められている子は押されない（ぶつかった側だけがよろける）
+      if (!fixed(oid, o, now)) startBump(o, w, now, -1, look);
+    };
+    /** ぶつかる相手になるか（道を歩く子・キャットタワーのてっぺんなど高い所で休んでいる子は除く） */
+    const near = (w: Walker, o: Walker) => o.mode !== "route" && Math.abs(o.z - w.z) <= 6;
+    /** id が (nx, ny) へ動くと近づきすぎる相手 */
+    const blocker = (id: string, w: Walker, nx: number, ny: number): [string, Walker] | null => {
+      for (const [k, o] of walkers)
+        if (k !== id && near(w, o) && wouldTouch(w.x, w.y, nx, ny, o.x, o.y, dirRef.current)) return [k, o];
+      return null;
+    };
     const avoid = () => L.occlusion === "outline";
     // 今の向きで、その子が (x, y, z) に立ったとき、体のどれだけが手前の物に隠れるか（0〜1）。
     // 前の絵（placed）のその子の絵の大きさで見積もる。まだ描いていなければ 0
@@ -518,12 +580,16 @@ export function StageScene(props: {
     };
     const pickWalk = (id: string, w: Walker) => {
       const A = L.walk!;
+      // ぶつかった後は、相手から離れる向きの所を先に探す
+      const away = w.away;
+      w.away = undefined;
       // 候補をいくつか引き、陰に入らない所のうち、ほかの子から十分離れた所（なければ一番離れた所）へ
       let best: { x: number; y: number; d: number } | null = null;
       for (let i = 0; i < 16; i++) {
         const tx = rnd(A.x0, A.x1),
           ty = rnd(A.y0, A.y1);
         if (Math.hypot(tx - w.x, ty - w.y) <= 8 || !clear(w.x, w.y, tx, ty)) continue;
+        if (away && i < 12 && (tx - w.x) * away.x + (ty - w.y) * away.y <= 0) continue;
         if (!avoid()) return moveTo(w, tx, ty, "walk");
         if (hiddenAt(id, tx, ty) > AVOID_HIDDEN) continue;
         const d = crowd(id, tx, ty);
@@ -562,6 +628,19 @@ export function StageScene(props: {
       for (const [id, w] of walkers) {
         if ((smileUntil.get(id) ?? 0) > now || w.holdUntil > now) {
           w.gesture = undefined; // 笑う・止められるときは仕草をやめる
+          w.bump = undefined;
+          continue;
+        }
+        if (w.bump) {
+          // よろけている: 押し戻されて、終わったら相手と反対のほうへ歩き出す
+          const b = w.bump,
+            ms = now - b.t0;
+          const p = bumpPose(ms, b.side, b.look);
+          const nx = b.from.x + b.away.x * BUMP.push * p.push,
+            ny = b.from.y + b.away.y * BUMP.push * p.push;
+          if (inWalk(nx, ny) && clear(w.x, w.y, nx, ny)) Object.assign(w, { x: nx, y: ny });
+          if (ms < BUMP.ms) continue;
+          Object.assign(w, { bump: undefined, mode: "idle", walks: Math.max(1, w.walks), until: now, away: b.away });
           continue;
         }
         if (w.gesture) {
@@ -594,6 +673,14 @@ export function StageScene(props: {
           }
           continue;
         }
+        if (w.mode === "idle") {
+          // 立っている所がほかの子と重なっている（休み終わりに家具から降りた所など）: 少しずつ離れる
+          for (const [k, o] of walkers) {
+            if (k === id || !near(w, o) || gapOf(w.x - o.x, w.y - o.y, dirRef.current) >= 0.9) continue;
+            const n = nudgeAway(w.x, w.y, o.x, o.y, WALK_SPEED * 0.5 * dt, id < k ? 0 : Math.PI);
+            if (inWalk(n.x, n.y) && clear(w.x, w.y, n.x, n.y)) Object.assign(w, n);
+          }
+        }
         if (w.mode === "idle" || w.mode === "rest") {
           if (now < w.until) continue;
           if (w.mode === "rest") {
@@ -611,6 +698,13 @@ export function StageScene(props: {
           dy = w.ty - w.y,
           d = Math.hypot(dx, dy),
           step = WALK_SPEED * dt;
+        // ほかの子に近づきすぎるなら、重ならずに止まって ぶつかる
+        const next = d > step ? { x: w.x + (dx / d) * step, y: w.y + (dy / d) * step } : { x: w.tx, y: w.ty };
+        const hit = blocker(id, w, next.x, next.y);
+        if (hit) {
+          collide(id, w, hit[0], hit[1], now);
+          continue;
+        }
         if (d > step) {
           w.x += (dx / d) * step;
           w.y += (dy / d) * step;
@@ -803,17 +897,20 @@ export function StageScene(props: {
         if (l.model) {
           const smiling = !still && (smileUntil.get(it.id) ?? 0) > now;
           const held = !!w && w.holdUntil > now;
-          // 仕草の姿（向き・伸び縮み・跳ね・顔）。まばたきは子ごとにずらす
-          const g = w?.gesture && !still && !smiling && !held ? gesturePose(w.gesture.id, now - w.gesture.t0) : null;
-          const expr: Expr = still ? "n" : smiling ? "s" : g ? g.expr : w?.sleep ? "b" : blinkAt(t, seedOf(it.id)) ? "b" : "n";
-          const moving = !!w && !still && !g && (w.mode === "walk" || w.mode === "go" || w.mode === "route") && !smiling && !held;
-          st = modelStack(l.model, (moving ? Math.floor(t / 0.13) % 4 : -1) as Step, expr, pals.get(it.id), g?.sq ?? 1);
-          // 笑うとき・止められているときは、こちらを向く。仕草は こっちを 0 とした向き
+          // ぶつかってよろける姿・仕草の姿（向き・伸び縮み・跳ね・顔）。まばたきは子ごとにずらす
+          const bp = w?.bump && !still && !smiling && !held ? bumpPose(now - w.bump.t0, w.bump.side, w.bump.look) : null;
+          const g = !bp && w?.gesture && !still && !smiling && !held ? gesturePose(w.gesture.id, now - w.gesture.t0) : null;
+          const pose = bp ?? g;
+          const expr: Expr = still ? "n" : smiling ? "s" : pose ? pose.expr : w?.sleep ? "b" : blinkAt(t, seedOf(it.id)) ? "b" : "n";
+          const moving = !!w && !still && !pose && (w.mode === "walk" || w.mode === "go" || w.mode === "route") && !smiling && !held;
+          st = modelStack(l.model, (moving ? Math.floor(t / 0.13) % 4 : -1) as Step, expr, pals.get(it.id), pose?.sq ?? 1);
+          // 笑うとき・止められているときは、こちらを向く。よろけるときは相手のほう、仕草は こっちを 0 とした向き
           if (smiling || held) d = 0;
+          else if (bp) d = bp.camera ? 0 : dir + w!.bump!.face + bp.wobble;
           else if (g && g.turn !== null) d = g.turn;
           else if (it.look && !w && !still) d += LOOK[Math.floor(t / 1.4) % LOOK.length];
           if (smiling) z += Math.abs(Math.sin((((smileUntil.get(it.id) ?? 0) - now) / 1200) * Math.PI * 2)) * 6;
-          if (g) z += g.up;
+          if (pose) z += pose.up;
         }
         if (!st) return;
         const f = renderStack(st, { dir: turnDir(d, 0), pitch, line });
