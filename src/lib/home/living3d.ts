@@ -15,6 +15,7 @@ import { shopItemById, type ShopItem } from "@/lib/shop/content";
 import { petVoxSrc } from "@/lib/stack/assets";
 import { speciesById } from "@/lib/pets/species";
 import { LIVING_START_DIR } from "./enter";
+import { TV_SCREENS } from "./furniture-gimmick";
 
 /** へやの広さ 3 段（拡張なし・拡張 1・拡張 2）→ 床の大きさ（ボクセル） */
 export const LIVING_ROOM_SIZES = [
@@ -140,7 +141,8 @@ export function livingLayout(input: LivingInput): StageLayout {
       maxH: ROOM_WALL_H - p.z,
       layer: def.flat ? "floor" : undefined,
       attach: def.zone === "floor" ? undefined : "wall-back",
-      spot: def.petSpot?.kind,
+      // 画面のある家具（テレビ）は、画面が子の陰に入らないよう、前の左のかどの横から見る
+      spot: def.petSpot && TV_SCREENS[f.itemId] ? "view" : def.petSpot?.kind,
       movable: true,
     });
   }

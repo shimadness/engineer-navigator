@@ -19,6 +19,7 @@
 //   家具で休んでいる子・止められている子は押されない（ぶつかった側だけ）。中身は src/lib/stack/bump.ts
 // - 動かす（item.movable）: 指で引きずると onDrag に床の座標を渡す（保存は呼び出し側）
 // - 外から: control で笑わせる・立ち止まらせる・画面の位置を聞く
+// - 家具のギミック（gimmick）: 毎コマ休んでいる子を渡し、家具の絵を差し替える（テレビの番組）。中身は src/lib/home/furniture-gimmick.ts
 
 import {
   useEffect,
@@ -81,6 +82,7 @@ import {
 import type { StageItem, StageLayout } from "@/lib/home/stage";
 import { genVox } from "@/lib/home/room3d";
 import type { Vox } from "@/lib/stack/vox";
+import type { GimmickActor, StageGimmick } from "@/lib/home/furniture-gimmick";
 
 /** "gen:..." の src を起こす関数（部屋の床・壁は room3d.ts。ほかの場面は StageScene の gen で足す） */
 export type StageGen = (src: string) => [Vox, Palette] | null;
@@ -266,9 +268,15 @@ export function StageScene(props: {
   gen?: StageGen;
   /** 外から動かす（笑わせる・立ち止まらせる・画面の位置を聞く・出入りの動き） */
   ref?: Ref<StageControl>;
+  /** 家具のギミック（テレビの番組など）。止めているときは呼ばない */
+  gimmick?: StageGimmick;
 }) {
   const { layout, className, children, onActorTap, onItemTap, onDrag, intro, onFlying, gen, ref } = props;
   const genRef = useRef(gen);
+  const gimmickRef = useRef(props.gimmick);
+  useEffect(() => {
+    gimmickRef.current = props.gimmick;
+  });
   const boxRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [scene, setScene] = useState<{ ground: Stack; items: Map<string, Loaded> } | null>(null);
@@ -866,6 +874,12 @@ export function StageScene(props: {
         }
       }
       if (!still) stepWalkers(now, dt);
+      if (!still && gimmickRef.current) {
+        // 家具で休んでいる子（家具の id ごと）を渡す。ギミックが向き・高さ・目・休む長さを書き換える
+        const resting = new Map<string, [string, GimmickActor][]>();
+        for (const [id, w] of walkers) if (w.mode === "rest" && w.spot) resting.set(w.spot, [...(resting.get(w.spot) ?? []), [id, w]]);
+        gimmickRef.current.tick({ now, dir, dirs: STACK_STYLE.dirs, resting, smile: (id) => smileUntil.set(id, now + 1200) });
+      }
       // 出入りの動き: a = どれだけ狙った点に寄っているか（0〜1）、open = 丸い窓の開き（1 = 暗転なし）
       let centerY = L.centerY,
         camZ = 0,
@@ -929,6 +943,7 @@ export function StageScene(props: {
         const pos = posOf(it.id);
         const w = walkers.get(it.id);
         let st = fitted(l.stack, it.maxH);
+        if (st && !still) st = gimmickRef.current?.skin(it.id, st, now) ?? st;
         let d = it.faceCamera ? 0 : dir + (w ? w.face : (it.face ?? 0));
         let z = L.groundZ + pos.z;
         if (l.model) {

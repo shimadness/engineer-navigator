@@ -1,7 +1,8 @@
 // おかいもの家具（src/lib/shop/content.ts の 12×12 の文字マップ）から、マイホームの箱庭の 3D（.vox）を起こす。
 //   npx tsx scripts/gen-furniture-vox.ts          → public/stack/furniture/<id>.vox と一覧 docs/design/furniture-3d-sheet.png
 //   npx tsx scripts/gen-furniture-vox.ts --sheet  → .vox は書き換えず、一覧だけ作り直す
-// 一度作ったあとは .vox が原本（MagicaVoxel で直せる）。--sheet 以外で再実行すると手直しが上書きされるので注意。
+//   npx tsx scripts/gen-furniture-vox.ts rug      → その家具だけ起こし直す（一覧は全部）
+// 一度作ったあとは .vox が原本（MagicaVoxel で直せる）。手で直したら src/lib/stack/assets.ts の HAND_MADE_VOX に足す（再実行で上書きしない）。
 // 部屋そのもの（床・壁・窓・棚）は .vox を持たず、src/lib/home/room3d.ts がその場で起こす。方針: docs/design/myhome-3d-plan.md
 //
 // 起こし方:
@@ -10,35 +11,24 @@
 // - 丸いもの（植物・ランプなど）: まくらのようにふっくら押し出す
 // - 壁に掛けるもの: 厚み 1 の板。床に敷くもの（ラグ・ざぶとん）: 床に寝かせる
 // - 形の手直し（PROFILE）: 正面の絵だけでは奥行きが決まらないものは、行と列ごとに「奥行きのどこにあるか」を書き足す
+// - 形をじかに組むもの: scripts/furniture-shapes/<id>.ts があれば、絵から起こさずにそれで組む（押し出しでは何か分からないもの）。
+//   外寸は src/lib/shop/content.ts の vox3d。ファイルを消せば押し出しに戻る
 
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import path from "node:path";
 import { contactSheet } from "./lib/png";
 import { boxExtrude, flatLay, scaleRows, trim, type ProfileAt } from "./lib/extrude";
 import { bake, charMapToVox, type Vox, parseVox, renderStack, writeVox, type Frame, type Palette } from "../src/lib/stack";
 import { SHOP_ITEMS, type ShopItem } from "../src/lib/shop/content";
+import { HAND_MADE_VOX } from "../src/lib/stack/assets";
+import { furnitureVoxSrc } from "../src/lib/home/living3d";
+import { SHOP_HEX, type Shape } from "./furniture-shapes/lib";
 
 const ROOT = path.resolve(__dirname, "..");
 const OUT = path.join(ROOT, "public/stack/furniture");
 const sheetOnly = process.argv.includes("--sheet");
-
-// 色（shop-sprite.tsx の色表。CSS 変数は既定の色で焼く）
-const SHOP_HEX: Record<string, string> = {
-  k: "#12235f",
-  w: "#ffffff",
-  y: "#ffd84d",
-  g: "#2e9e4f",
-  n: "#b08050",
-  r: "#e5484d",
-  b: "#004aad",
-  s: "#bfe0f8",
-  p: "#f24e9c",
-  o: "#e8a013",
-  d: "#7d5a33",
-  e: "#efe8d4",
-  m: "#8a8a99",
-  t: "#b8d489",
-};
+const only = process.argv.slice(2).filter((a) => !a.startsWith("--"));
 
 const scaleOf = (item: ShopItem, rows: string[]) => Math.max(1, (item.size * 1.6 * 0.8) / trim(rows)[0].length);
 
@@ -81,7 +71,21 @@ const PROFILE: Record<string, Profile> = {
   cattower: { depth: 0.8, at: (_fx, _fi, ch) => (ch === "k" ? [[0.4, 0.6]] : [[0.05, 0.95]]) },
 };
 
+/** 形をじかに組む家具（scripts/furniture-shapes/<id>.ts） */
+const SHAPES_DIR = path.join(__dirname, "furniture-shapes");
+const load = createRequire(__filename);
+const SHAPED: Record<string, Shape> = Object.fromEntries(
+  readdirSync(SHAPES_DIR)
+    .filter((f) => f.endsWith(".ts") && f !== "lib.ts")
+    .map((f) => [f.replace(/\.ts$/, ""), (load(path.join(SHAPES_DIR, f)) as { default: Shape }).default]),
+);
+
 function furniture(item: ShopItem): [Vox, Palette] {
+  const shape = SHAPED[item.id];
+  if (shape) {
+    if (!item.vox3d) throw new Error(`${item.id}: 形をじかに組むなら content.ts に vox3d（外寸）を書く`);
+    return shape(item.vox3d);
+  }
   const rows = scaleRows(trim(item.sprite), scaleOf(item, item.sprite));
   const colors: Record<string, number> = {};
   const pal: Palette = [null];
@@ -103,7 +107,10 @@ mkdirSync(OUT, { recursive: true });
 const rows: Frame[][] = [];
 for (const item of SHOP_ITEMS.filter((i) => !i.expand)) {
   const file = path.join(OUT, `${item.id}.vox`);
-  if (!sheetOnly || !existsSync(file)) {
+  const wanted = !sheetOnly && (!only.length || only.includes(item.id));
+  if (HAND_MADE_VOX.has(furnitureVoxSrc(item.id)) && existsSync(file)) {
+    if (wanted && only.length) console.log(`${item.id}: 手直し済みなので起こし直さない（assets.ts の HAND_MADE_VOX）`);
+  } else if (wanted || !existsSync(file)) {
     const [v, pal] = furniture(item);
     writeFileSync(file, writeVox(v, pal));
   }

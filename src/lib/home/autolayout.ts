@@ -299,10 +299,11 @@ function deskOnce(pieces: DeskPiece[], tier: DeskTier["tier"], rnd: Rng): Record
 // リビング（LIVING.sav）
 // ---------------------------------------------------------------------------
 
-export type LivingPiece = Pick<ShopItem, "id" | "zone" | "size" | "flat" | "petSpot" | "sprite"> & Pos;
+export type LivingPiece = Pick<ShopItem, "id" | "zone" | "size" | "flat" | "petSpot" | "sprite" | "vox3d"> & Pos;
 
-/** 3D の大きさ（scripts/gen-furniture-vox.ts と同じ倍率。奥行きはおおよそ） */
-export function furnitureDims(item: Pick<ShopItem, "size" | "flat" | "sprite">) {
+/** 3D の大きさ（scripts/gen-furniture-vox.ts と同じ倍率。奥行きはおおよそ）。形をじかに組んだものは、その外寸 */
+export function furnitureDims(item: Pick<ShopItem, "size" | "flat" | "sprite" | "vox3d">) {
+  if (item.vox3d) return item.vox3d;
   const rows = item.sprite.filter((r) => /[^.]/.test(r));
   let l = 99,
     r = -1;

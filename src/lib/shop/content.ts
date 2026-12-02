@@ -38,6 +38,8 @@ export type ShopItem = {
   /** ラグ・ざぶとんなど「床に敷く」もの。常にペットより奥に描く */
   flat?: boolean;
   petSpot?: { kind: PetSpotKind; line: string }; // line=「{name}は…」のふるまい文
+  /** 3D を絵から押し出さず形をじかに組んだもの（scripts/furniture-shapes/<id>.ts）の外寸（ボクセル）。おすすめ配置の見積もりにも使う */
+  vox3d?: { w: number; d: number; h: number };
   /** リビング拡張キット: 家具ではなく「へやの広さ」を買う（値=到達レベル）。
    *  配置不可（zone/size はダミー。optional にすると clampFurniture 等に波及するため） */
   expand?: number;
@@ -165,6 +167,7 @@ export const SHOP_ITEMS: ShopItem[] = [
     series: "hajimete",
     zone: "floor",
     size: 16,
+    vox3d: { w: 23, d: 15, h: 1 },
     flat: true,
     petSpot: { kind: "sleep", line: "ラグのうえで まるくなって おひるね中" },
     sprite: [
@@ -239,6 +242,7 @@ export const SHOP_ITEMS: ShopItem[] = [
     series: "kutsurogi",
     zone: "floor",
     size: 15,
+    vox3d: { w: 19, d: 11, h: 12 },
     petSpot: { kind: "sit", line: "ソファのうえで くつろぎ中" },
     sprite: [
       "............",
@@ -263,6 +267,7 @@ export const SHOP_ITEMS: ShopItem[] = [
     series: "kutsurogi",
     zone: "floor",
     size: 10,
+    vox3d: { w: 13, d: 11, h: 18 },
     petSpot: { kind: "top", line: "キャットタワーのてっぺんが きょうの特等席" },
     sprite: [
       "..nnnnnn....",
@@ -530,6 +535,7 @@ export const SHOP_ITEMS: ShopItem[] = [
     series: "washitsu",
     zone: "floor",
     size: 7,
+    vox3d: { w: 15, d: 15, h: 3 },
     flat: true,
     petSpot: { kind: "sit", line: "ざぶとんのうえで ちょこん" },
     sprite: [
@@ -578,6 +584,7 @@ export const SHOP_ITEMS: ShopItem[] = [
     series: "washitsu",
     zone: "wall",
     size: 6,
+    vox3d: { w: 9, d: 1, h: 15 },
     sprite: [
       "....kkkk....",
       "...knnnnk...",
@@ -628,6 +635,7 @@ export const SHOP_ITEMS: ShopItem[] = [
     series: "midori",
     zone: "floor",
     size: 14,
+    vox3d: { w: 19, d: 9, h: 14 },
     petSpot: { kind: "sleep", line: "ハンモックで ゆらゆら おひるね中" },
     sprite: [
       "............",

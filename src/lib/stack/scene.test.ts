@@ -123,9 +123,17 @@ describe("場面の並べ方", () => {
     expect(spotPose("sit", sofa).z).toBeGreaterThan(0);
     expect(spotPose("top", sofa).z).toBe(11);
     expect(spotPose("sleep", { ...sofa, flat: true, h: 1 }).z).toBe(1);
+    // 床に敷くもの（ざぶとん）は上の面に座る（1 つ沈む）
+    expect(spotPose("sit", { ...sofa, flat: true, h: 3 }).z).toBe(2);
     expect(spotPose("front", sofa)).toMatchObject({ z: 0, face: 4 });
     expect(spotPose("front", sofa).y).toBeGreaterThan(5);
     expect(spotPose("watch", sofa).x).toBeLessThan(-10);
+    // 画面を見る: 前の左のかどの横の床から、ななめうしろ向きに家具を見る（真ん前には座らない）
+    const tv = spotPose("view", sofa);
+    expect(tv).toMatchObject({ z: 0, sleep: false });
+    expect(tv.x).toBeLessThan(-sofa.w / 2);
+    expect(tv.y).toBeGreaterThan(sofa.d / 2);
+    expect([4, 5]).toContain(tv.face);
     // 壁のものは、その前の床から見上げる
     expect(spotPose("watch", { ...sofa, onWall: true })).toMatchObject({ z: 0, face: 4 });
   });

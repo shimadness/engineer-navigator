@@ -37,8 +37,11 @@ export type StageItem = {
   temper?: Temper;
   /** キャラが休みに行く家具（その子のお気に入り。無ければ空いている家具から選ぶ） */
   home?: string;
-  /** 家具でのくつろぎ方（ペットが休みに来る）。sleep = 上で寝る / sit = 座る / top = てっぺん / watch = 横から見る / front = 前に陣取る */
-  spot?: "sleep" | "sit" | "top" | "watch" | "front";
+  /**
+   * 家具でのくつろぎ方（ペットが休みに来る）。sleep = 上で寝る / sit = 座る / top = てっぺん / watch = 横から見る / front = 前に陣取る /
+   * view = 画面を前の左のかどの横から見る（テレビ。番組は src/lib/home/furniture-gimmick.ts）
+   */
+  spot?: "sleep" | "sit" | "top" | "watch" | "front" | "view";
   /** 指で動かせる（onDrag が呼ばれる） */
   movable?: boolean;
   /**
