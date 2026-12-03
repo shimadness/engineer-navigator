@@ -20,6 +20,9 @@
 // - 動かす（item.movable）: 指で引きずると onDrag に床の座標を渡す（保存は呼び出し側）
 // - 外から: control で笑わせる・立ち止まらせる・画面の位置を聞く
 // - 家具のギミック（gimmick）: 毎コマ休んでいる子を渡し、家具の絵を差し替える（テレビの番組）。中身は src/lib/home/furniture-gimmick.ts
+// - ダンジョン（src/lib/dungeon/map3d.ts）のための口（どれも省略時は今までどおり）: item.hidden（描かない）・item.stepping（足踏み）・
+//   layout.followZoom（寄っても追う）・layout.turnStep（回す段数）・layout.prewarm（回した向きの絵を先に焼く）・
+//   onGroundTap（床のタップ）・onTurn（回したとき）・control.place（React を通さずに物を動かす）・control.zoom（外から寄る）
 
 import {
   useEffect,
@@ -204,12 +207,21 @@ export type StageControl = {
   /** 道を歩くキャラ（item.route）が歩いた道のり（ボクセル。一周で道の長さ）。いなければ null */
   progress: (id: string) => number | null;
   /**
+   * その物を (x, y) に置く・向きを変える・足踏みさせる（React を通さない。歩かせる間に毎コマ呼ぶ）。
+   * 並べ方（layout）の位置より先に効く。null で外して、並べ方の位置に戻す
+   */
+  place: (id: string, p: Placed2 | null) => void;
+  /** 寄る段（0 = 引いたまま）。渡せばその段にして、今の段を返す */
+  zoom: (level?: number) => number;
+  /**
    * 出入りの動き。"in" = その点へ寄りながら丸く暗転（終わったら暗いまま。次の画面へ移る前に）、
    * "out" = その点に寄った所から引きながら丸く明ける。止めている設定ならすぐ終わる
    */
   fly: (to: ScenePoint, mode: "in" | "out") => Promise<void>;
 };
 type ScenePoint = { x: number; y: number; z: number };
+/** control.place で置く位置と姿（face は場面の向き。省略時は並べ方の face） */
+type Placed2 = { x: number; y: number; face?: number; stepping?: boolean };
 type Fly = {
   mode: "in" | "out";
   to: ScenePoint;
@@ -260,6 +272,10 @@ export function StageScene(props: {
   onItemTap?: (id: string) => void;
   /** 動かせる物（movable）を指で引きずったとき */
   onDrag?: (d: StageDrag) => void;
+  /** キャラにも、タップできる物にも当たらないタップ。指の下の床の点（場面の座標）を渡す */
+  onGroundTap?: (floor: { x: number; y: number }) => void;
+  /** 回したとき（新しい向き 0〜7） */
+  onTurn?: (dir: number) => void;
   /** 開いたとき、この点に寄った所から引きながら丸く明ける（別の画面から入ってきたとき）。最初の 1 回だけ */
   intro?: ScenePoint;
   /** 出入りの動きが始まった・終わった（外に置いたボタンを隠すとき） */
@@ -271,7 +287,7 @@ export function StageScene(props: {
   /** 家具のギミック（テレビの番組など）。止めているときは呼ばない */
   gimmick?: StageGimmick;
 }) {
-  const { layout, className, children, onActorTap, onItemTap, onDrag, intro, onFlying, gen, ref } = props;
+  const { layout, className, children, onActorTap, onItemTap, onDrag, onGroundTap, onTurn, intro, onFlying, gen, ref } = props;
   const genRef = useRef(gen);
   const gimmickRef = useRef(props.gimmick);
   useEffect(() => {
@@ -283,10 +299,10 @@ export function StageScene(props: {
   const theme = useSyncExternalStore(subscribeTheme, themeSnapshot, themeServer);
   // 毎コマ最新の並べ方・呼び出し先を読む（家具を動かしても絵を読み直さない）
   const layoutRef = useRef(layout);
-  const cbRef = useRef({ onActorTap, onItemTap, onDrag, onFlying });
+  const cbRef = useRef({ onActorTap, onItemTap, onDrag, onGroundTap, onTurn, onFlying });
   useEffect(() => {
     layoutRef.current = layout;
-    cbRef.current = { onActorTap, onItemTap, onDrag, onFlying };
+    cbRef.current = { onActorTap, onItemTap, onDrag, onGroundTap, onTurn, onFlying };
   });
   // 出入りの動きの間は、ボタン・札を消して指の操作を受けない
   const [flying, setFlying] = useState(!!intro);
@@ -318,6 +334,8 @@ export function StageScene(props: {
     clientY,
   });
   const walkersRef = useRef(new Map<string, Walker>());
+  // control.place で外から置いた物（並べ方の位置より先に効く）
+  const placedRef = useRef(new Map<string, Placed2>());
   // 指の動き（横スワイプで回す・寄っているときはドラッグで見回す・2 本指でピンチ・家具を引きずる）
   const pointers = useRef(new Map<number, { x: number; y: number; x0: number; y0: number }>());
   const pinch = useRef<{ dist: number } | null>(null);
@@ -351,7 +369,7 @@ export function StageScene(props: {
     };
   }, [srcKey]);
 
-  const controlRef = useRef<StageControl | null>(null);
+  const controlRef = useRef<(Omit<StageControl, "place" | "zoom"> & { redraw: () => void }) | null>(null);
   useImperativeHandle(
     ref,
     () => ({
@@ -361,6 +379,15 @@ export function StageScene(props: {
       dir: () => dirRef.current,
       progress: (id) => controlRef.current?.progress(id) ?? null,
       fly: (to, mode) => controlRef.current?.fly(to, mode) ?? Promise.resolve(),
+      place: (id, p) => {
+        if (p) placedRef.current.set(id, p);
+        else placedRef.current.delete(id);
+        controlRef.current?.redraw();
+      },
+      zoom: (level) => {
+        if (level !== undefined && !flyingRef.current) zoomByRef.current(level - zoomRef.current);
+        return zoomRef.current;
+      },
     }),
     [],
   );
@@ -420,7 +447,7 @@ export function StageScene(props: {
     // よける物: 床に置いた物の足元の長方形（少し広げる）。机の上の物・壁の物・床に敷く物はよけない
     const obstacles = () =>
       L.items
-        .filter((i) => !i.layer && !i.actor && !i.attach && !i.on && dims(i.id))
+        .filter((i) => !i.layer && !i.actor && !i.attach && !i.on && !i.hidden && dims(i.id))
         .map((i) => {
           // ついて回る物（ごはんのお皿）は、今の居場所でよける
           const p = i.with ? posOf(i.id) : i;
@@ -774,6 +801,8 @@ export function StageScene(props: {
     const posOf = (id: string): { x: number; y: number; z: number } => {
       const w = walkers.get(id);
       const it = items.get(id);
+      const pl = placedRef.current.get(id);
+      if (pl) return { x: pl.x, y: pl.y, z: it?.z ?? 0 };
       if (w) return { x: w.x, y: w.y, z: w.z };
       if (it?.with && it.with.id !== id && items.has(it.with.id)) {
         // ついて回る物: 相手の足元から、画面で見て手前・右へ
@@ -913,7 +942,7 @@ export function StageScene(props: {
         }
       } else {
         // カメラ: 寄っているときは見ている床の点、引いているときは部屋の真ん中（追う物があればその物）。少しずつ寄せる
-        const goal = zoomRef.current ? camRef.current : (followAt() ?? { x: 0, y: 0 });
+        const goal = zoomRef.current && !L.followZoom ? camRef.current : (followAt() ?? { x: 0, y: 0 });
         const ease = still ? 1 : Math.min(1, dt * 6);
         camLive.x += (goal.x - camLive.x) * ease;
         camLive.y += (goal.y - camLive.y) * ease;
@@ -939,12 +968,13 @@ export function StageScene(props: {
 
       const drawOne = (it: StageItem, push: boolean) => {
         const l = scene.items.get(it.id);
-        if (!l) return;
+        if (!l || it.hidden) return;
         const pos = posOf(it.id);
         const w = walkers.get(it.id);
+        const pl = placedRef.current.get(it.id);
         let st = fitted(l.stack, it.maxH);
         if (st && !still) st = gimmickRef.current?.skin(it.id, st, now) ?? st;
-        let d = it.faceCamera ? 0 : dir + (w ? w.face : (it.face ?? 0));
+        let d = it.faceCamera ? 0 : dir + (w ? w.face : (pl?.face ?? it.face ?? 0));
         let z = L.groundZ + pos.z;
         if (l.model) {
           const smiling = !still && (smileUntil.get(it.id) ?? 0) > now;
@@ -954,7 +984,12 @@ export function StageScene(props: {
           const g = !bp && w?.gesture && !still && !smiling && !held ? gesturePose(w.gesture.id, now - w.gesture.t0) : null;
           const pose = bp ?? g;
           const expr: Expr = still ? "n" : smiling ? "s" : pose ? pose.expr : w?.sleep ? "b" : blinkAt(t, seedOf(it.id)) ? "b" : "n";
-          const moving = !!w && !still && !pose && (w.mode === "walk" || w.mode === "go" || w.mode === "route") && !smiling && !held;
+          const moving =
+            !still &&
+            !pose &&
+            !smiling &&
+            !held &&
+            (w ? w.mode === "walk" || w.mode === "go" || w.mode === "route" : !!(pl?.stepping ?? it.stepping));
           st = modelStack(l.model, (moving ? Math.floor(t / 0.13) % 4 : -1) as Step, expr, pals.get(it.id), pose?.sq ?? 1);
           // 笑うとき・止められているときは、こちらを向く。よろけるときは相手のほう、仕草は こっちを 0 とした向き
           if (smiling || held) d = 0;
@@ -982,7 +1017,7 @@ export function StageScene(props: {
       }
       ctx.fillStyle = "rgba(18,35,95,.18)";
       for (const it of L.items) {
-        if (!it.shadow) continue;
+        if (!it.shadow || it.hidden) continue;
         const pos = posOf(it.id);
         if (pos.z > 2) continue; // 家具の上にいるときは床に影を落とさない
         const p = project({ x: pos.x, y: pos.y, z: L.groundZ }, dir, { pitch });
@@ -1025,7 +1060,7 @@ export function StageScene(props: {
       });
       // 「ここ」の印: タップできる物の高さの 2/3 あたり（家なら屋根の上。てっぺんより上は名前の札にかかる）で、▼ が上下にはねる
       for (const it of L.items) {
-        const st = it.hint && dims(it.id);
+        const st = it.hint && !it.hidden && dims(it.id);
         if (!st || open < 1) continue;
         const pos = posOf(it.id);
         const p = project({ x: pos.x, y: pos.y, z: L.groundZ + pos.z + Math.round(st.h * 0.6) }, dir, { pitch });
@@ -1140,6 +1175,10 @@ export function StageScene(props: {
       else {
         const item = tapAt(x, y);
         if (item) cbRef.current.onItemTap?.(item);
+        else if (cbRef.current.onGroundTap) {
+          const r = cv.getBoundingClientRect();
+          cbRef.current.onGroundTap(dragToRef.current(r.left + x, r.top + y));
+        }
       }
       if (still) redraw();
     };
@@ -1206,6 +1245,9 @@ export function StageScene(props: {
         dir: () => dirRef.current,
         progress: (id) => walkers.get(id)?.dist ?? null,
         fly: (to, mode) => startFly(to, mode),
+        redraw: () => {
+          if (still) redraw();
+        },
         screenOf: (id) => {
           if (!items.has(id)) return null;
           const pos = posOf(id);
@@ -1227,6 +1269,39 @@ export function StageScene(props: {
       void startFly(introRef.current, "out");
       introRef.current = undefined;
     }
+    // 回して見える向きの絵を、手の空いた時に先に焼く（layout.prewarm）。初めての向きに回したとき、
+    // 床・壁の絵をその場で焼くと古いスマホで 1〜2 コマ止まるため。絵は同じ物どうしで使い回すので、焼くのは種類の数だけ
+    let warmStop = false;
+    if (L.prewarm && !still) {
+      const step = L.turnStep ?? 1;
+      const jobs: (() => void)[] = [];
+      const seenJob = new Set<string>();
+      const add = (st: Stack | undefined, d: number, key: string) => {
+        if (!st || seenJob.has(key)) return;
+        seenJob.add(key);
+        jobs.push(() => void imageOf(renderStack(st, { dir: turnDir(d, 0), pitch, line })));
+      };
+      for (let k = 1; k * step < STACK_STYLE.dirs; k++) {
+        const view = turnDir(dirRef.current, k * step);
+        add(scene.ground, view, `ground:${view}`);
+        for (const it of L.items) {
+          const st = dims(it.id);
+          const d = it.faceCamera ? 0 : view + (it.face ?? 0);
+          add(st, d, `${it.src}:${it.maxH ?? 0}:${turnDir(d, 0)}`);
+        }
+      }
+      type Idle = { timeRemaining: () => number };
+      const ric: (cb: (d: Idle) => void) => void =
+        typeof window.requestIdleCallback === "function"
+          ? (cb) => window.requestIdleCallback(cb)
+          : (cb) => requestAnimationFrame(() => cb({ timeRemaining: () => 4 })); // Safari（requestIdleCallback が無い）: 1 コマに少しずつ
+      const work = (dl: Idle) => {
+        if (warmStop) return;
+        while (jobs.length && dl.timeRemaining() > 2) jobs.shift()!();
+        if (jobs.length) ric(work);
+      };
+      ric(work);
+    }
     let raf = 0;
     if (still) redraw();
     else {
@@ -1237,6 +1312,7 @@ export function StageScene(props: {
       raf = requestAnimationFrame(tick);
     }
     return () => {
+      warmStop = true;
       cancelAnimationFrame(raf);
       ro.disconnect();
       redrawRef.current = () => {};
@@ -1258,7 +1334,8 @@ export function StageScene(props: {
 
   const turn = (delta: number) => {
     if (flyingRef.current) return;
-    dirRef.current = turnDir(dirRef.current, delta);
+    dirRef.current = turnDir(dirRef.current, delta * (layout.turnStep ?? 1));
+    cbRef.current.onTurn?.(dirRef.current);
     refitRef.current();
     redrawRef.current();
   };
@@ -1289,7 +1366,7 @@ export function StageScene(props: {
         data-stage-scene
         className="absolute left-0 top-0 block"
         // 寄っているときは指で部屋を見回すので、ページのスクロールに渡さない
-        style={{ imageRendering: "pixelated", touchAction: zoomed ? "none" : "pan-y" }}
+        style={{ imageRendering: "pixelated", touchAction: zoomed && !layout.followZoom ? "none" : "pan-y" }}
         onPointerDown={(e) => {
           pointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY });
           dragged.current = false;
@@ -1337,7 +1414,7 @@ export function StageScene(props: {
             dragged.current = true;
             return;
           }
-          if (zoomed && pointers.current.size === 1) {
+          if (zoomed && !layout.followZoom && pointers.current.size === 1) {
             if (Math.hypot(e.clientX - p.x0, e.clientY - p.y0) > 6) dragged.current = true;
             if (dragged.current) panByRef.current(dx, dy);
           }

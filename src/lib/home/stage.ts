@@ -57,6 +57,10 @@ export type StageItem = {
   tap?: boolean;
   /** 上に「ここ」の印（上下にはねる ▼）を出す。まだ押したことがない tap の物に */
   hint?: boolean;
+  /** 描かない（絵は読んでおく）。ダンジョンのまだ見ていないマスのように、出したり消したりする物。顔ぶれを変えずに済む */
+  hidden?: boolean;
+  /** その場で足踏みする（外から位置を動かして歩かせるキャラ。wander・route でないキャラの歩き） */
+  stepping?: boolean;
   /**
    * キャラが決まった道（閉じた折れ線）を歩き続ける（おさんぽの島の一周）。speed はボクセル / 秒、start は歩き出す道のり。
    * 外から hold で立ち止まらせ、control.progress で歩いた道のりを読む
@@ -99,6 +103,12 @@ export type StageLayout = {
   follow?: string;
   /** 追う強さ（0〜1。省略時 1）。小さいほど舞台のまん中寄りを見る */
   followK?: number;
+  /** 寄っても（＋・ピンチ）追い続ける。ドラッグで見回さない（ダンジョンのように主役を見失わせたくない場面） */
+  followZoom?: boolean;
+  /** ◀ ▶・横スワイプで回す段数（省略時 1 = 45°。2 にすると 90° ずつ） */
+  turnStep?: number;
+  /** 開いたあと手の空いた時に、回して見える向きの絵を先に焼いておく（物が多い場面で、初めて回したときに引っかからない） */
+  prewarm?: boolean;
   /** 道を歩くキャラの足あと（歩いた所に点を残す。一周したのが見て分かる） */
   trail?: { id: string; color: string };
   /** 舞台の後ろ（CSS の background）。省略時は空色 */
