@@ -83,10 +83,24 @@ describe("generateFloor（迷路）", () => {
     expect(adjacent).toContain(bossKeys[0]);
   });
 
-  it("markSeen は自分と隣接4マスを見たことにする", () => {
-    const m = generateFloor({ rng: seeded(1), boss: false, firstDive: false });
-    const after = markSeen({ ...m, seen: [] }, 3, 3);
-    expect(after.seen).toEqual(expect.arrayContaining(["3,3", "3,2", "4,3", "3,4", "2,3"]));
-    expect(after.seen.length).toBe(5);
+  it("markSeen は 4 方向にまっすぐ壁まで（＋通路のまわり）を見たことにし、壁の向こうは見ない", () => {
+    // 手で書いた小さな迷路（# 壁 / . 通路）
+    const tiny = {
+      n: 7,
+      cells: ["#######", "#.....#", "#.###.#", "#.#...#", "#.#.###", "#...#.#", "#######"],
+      x: 1,
+      y: 1,
+      facing: 1 as const,
+      seen: [],
+      events: {},
+      stairs: [3, 5] as [number, number],
+    };
+    const after = markSeen(tiny, 1, 1);
+    const seen = new Set(after.seen);
+    expect(seen.has("5,1")).toBe(true); // 右の突き当たりまで
+    expect(seen.has("1,5")).toBe(true); // 下の突き当たりまで
+    expect(seen.has("6,2")).toBe(true); // 通路の脇の壁
+    expect(seen.has("3,3")).toBe(false); // 壁の向こう
+    expect(seen.has("5,5")).toBe(false);
   });
 });

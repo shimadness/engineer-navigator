@@ -13,7 +13,7 @@ import {
   MAX_FLOORS,
   type DiveState,
 } from "./session";
-import { cellKey, findEvent, DIRS, type Facing } from "./map";
+import { cellKey, findEvent, DIRS, visibleFrom, type Facing } from "./map";
 
 function seeded(seed: number) {
   let s = seed | 0;
@@ -107,13 +107,14 @@ describe("doMove（迷路を歩く）", () => {
     expect(after.phase).toBe("EXPLORE");
   });
 
-  it("通路に進むと位置が変わり、見た場所（seen）が増える", () => {
+  it("通路に進むと位置が変わり、見た場所（seen）は減らずに、進んだ先から見える所が足される", () => {
     const st = exploring();
     const m = st.map!;
     const dir = (m.cells[1][2] === "." ? 1 : 2) as Facing;
     const after = doMove(st, { dir, facing: dir }, seeded(2));
     expect(after.map!.x + after.map!.y).toBe(3);
-    expect(after.map!.seen.length).toBeGreaterThan(m.seen.length);
+    expect(after.map!.seen).toEqual(expect.arrayContaining(m.seen));
+    expect(after.map!.seen).toEqual(expect.arrayContaining(visibleFrom(m, after.map!.x, after.map!.y)));
   });
 
   it("何も無いマスは基本だまって歩く（一言はたまにだけ・同じ文は続かない）", () => {

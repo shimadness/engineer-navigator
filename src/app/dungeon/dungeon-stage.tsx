@@ -1,0 +1,348 @@
+"use client";
+
+// ダンジョンの舞台（見下ろし 3D）。迷路はサーバーが渡す DiveView.map をそのまま描く（並べ方は src/lib/dungeon/map3d.ts）。
+// 方針: docs/design/dungeon-3d-plan.md。一人称（first-person-view.tsx）は ?fp でしばらく残す。
+//
+// - 歩く: 床・宝箱・影をタップ → 見たことのある通路を通ってそこまで（出来事のマスは通り抜けない）。十字ボタン・矢印キーで 1 マス。
+//   サーバーの返事を待たずに歩き出し（walk）、返ってきた「歩いたマス」に合わせて止める（settle）。罠のように
+//   こちらが知らない所で止まったら、そこまで戻す。
+// - 歩く間は React を通さない（StageControl.place で毎コマ主役を動かす）。並べ方を作り直すのはマスに着いたときだけ。
+// - 回す: ◀ ▶・横スワイプで 90° ずつ。十字ボタンは画面の上下左右のまま（回した向きで迷路の向きを読み替える）。
+// - 戦闘: 出会ったマスの上で、画面の左に主役・右に敵が向かい合い、そこへ寄る。
+// - 階が変わったら、舞台を作り直して丸く明ける（StageScene の intro）。降りるときは階段へ寄りながら暗転（fly "in"）。
+
+import { useEffect, useImperativeHandle, useMemo, useRef, useState, type ReactNode, type Ref } from "react";
+import { StageScene, type StageControl } from "@/components/stage-scene";
+import { AVATAR_VOX_PALETTE } from "@/components/pixel-avatar-data";
+import { DIRS, cellKey, isOpen, visibleFrom } from "@/lib/dungeon/map";
+import {
+  FLOOR_H,
+  battleSpots,
+  cellToScene,
+  dungeonLayout,
+  faceOfFacing,
+  facingToScreen,
+  findPath,
+  genDungeonVox,
+  sceneToCell,
+  screenToFacing,
+} from "@/lib/dungeon/map3d";
+import { enemyVoxSrc } from "@/lib/stack/assets";
+import { faceOf } from "@/lib/stack";
+import type { DiveView } from "./session-actions";
+
+/** 1 マス歩く時間（ms）。今の「すすむ」長押しの間隔（240ms）と同じくらい */
+const STEP_MS = 230;
+/** 戦闘で寄る段（StageScene の寄る段） */
+const BATTLE_ZOOM = 2;
+
+type Cell = [number, number];
+type ViewMap = NonNullable<DiveView["map"]>;
+
+export type DungeonStageHandle = {
+  /** 画面の上・右・下・左へ 1 マス（十字ボタン）。long = 長押し（突き当たりか分かれ道まで） */
+  step: (screen: 0 | 1 | 2 | 3, long?: boolean) => void;
+  /** サーバーの返事を待たずに、道に沿って歩き出す */
+  walk: (path: Cell[]) => void;
+  /** サーバーが歩かせたマスの列に合わせる。そこまで歩き終えたら resolve */
+  settle: (walked: Cell[]) => Promise<void>;
+  /** 主役の所へ寄りながら暗転する（階段を降りるとき） */
+  leave: () => Promise<void>;
+  /** 主役を笑わせて跳ねさせる */
+  smile: () => void;
+};
+
+export function DungeonStage(props: {
+  map: ViewMap;
+  /** 階が変わったら舞台を作り直す（丸く明ける） */
+  floorKey: string;
+  avatarSprite: string;
+  foe: { sprite: string } | null;
+  /** 主役のマスの出来事を隠す（宝箱の開封演出を上に重ねている間） */
+  hideHere?: boolean;
+  /** 歩いてよいか（探索中で、文字送り・通信の最中でない） */
+  canMove: boolean;
+  /** 歩く道が決まった（サーバーへ送る）。道は今いるマスを含まない */
+  onWalk: (path: Cell[]) => void;
+  /** 壁にぶつかった */
+  onBump?: () => void;
+  className?: string;
+  children?: ReactNode;
+  ref?: Ref<DungeonStageHandle>;
+}) {
+  const { map, foe, floorKey, avatarSprite, hideHere, canMove, onWalk, onBump, className, children, ref } = props;
+  const stage = useRef<StageControl>(null);
+  // サーバーの状態が変わったら（歩き終えて取り込んだ・階が変わった）、表示の位置をそこに合わせる
+  const [synced, setSynced] = useState(map);
+  const [at, setAt] = useState<Cell>([map.x, map.y]);
+  const [face, setFace] = useState(() => faceOfFacing(map.facing));
+  // 歩いている間に見えたマス（サーバーの seen に足す。取り込んだら捨てる）
+  const [extra, setExtra] = useState<string[]>([]);
+  const [mark, setMark] = useState<Cell | undefined>();
+  const [dir, setDir] = useState(0);
+  if (synced !== map) {
+    setSynced(map);
+    setAt([map.x, map.y]);
+    setFace(faceOfFacing(map.facing));
+    setExtra([]);
+  }
+  const seen = useMemo(() => new Set([...map.seen, ...extra]), [map.seen, extra]);
+  const heroSrc = `/stack/avatar/${avatarSprite}.vox`;
+  const n = map.n;
+
+  const layout = useMemo(() => {
+    const spots = foe ? battleSpots(n, at, dir) : null;
+    const here = cellToScene(n, at[0], at[1]);
+    return {
+      ...dungeonLayout({
+        map,
+        seen,
+        hero: spots
+          ? { ...spots.hero, src: heroSrc, palette: AVATAR_VOX_PALETTE }
+          : { ...here, face, src: heroSrc, palette: AVATAR_VOX_PALETTE },
+        foe: foe && spots ? { src: enemyVoxSrc(foe.sprite), ...spots.foe } : undefined,
+        focus: spots?.center,
+        mark,
+        dir,
+        hideAt: hideHere ? at : undefined,
+      }),
+      startDir: dir,
+    };
+  }, [map, seen, at, face, foe, mark, dir, heroSrc, n, hideHere]);
+
+  // ---- 歩く（React を通さず、毎コマ主役を動かす） ----
+  type Walk = {
+    path: Cell[];
+    /** 次に向かうマスの番号 */
+    i: number;
+    /** 歩き出す前に立っていたマス */
+    start: Cell;
+    from: Cell;
+    face: number;
+    t0: number;
+    /** サーバーが歩かせた歩数（分かるまでは null = 道の最後まで歩く） */
+    limit: number | null;
+    resolve?: () => void;
+    raf: number;
+  };
+  const walkRef = useRef<Walk | null>(null);
+  const atRef = useRef(at);
+  useEffect(() => {
+    atRef.current = at;
+  });
+  useEffect(() => () => cancelAnimationFrame(walkRef.current?.raf ?? 0), []);
+  // 歩いていないときは、並べ方の位置に戻す（戦闘の立ち位置など）。並べ方が新しい位置になってから外すので、ずれて見えない
+  useEffect(() => {
+    if (!walkRef.current) stage.current?.place("hero", null);
+  }, [layout]);
+
+  const finish = (w: Walk) => {
+    cancelAnimationFrame(w.raf);
+    walkRef.current = null;
+    setMark(undefined);
+    w.resolve?.();
+  };
+  const arrive = (c: Cell, f: number) => {
+    setAt(c);
+    setFace(f);
+    setExtra((e) => [...e, ...visibleFrom(map, c[0], c[1])]);
+  };
+  const tick = (now: number) => {
+    const w = walkRef.current;
+    if (!w) return;
+    const end = w.limit ?? w.path.length;
+    if (w.i >= end) {
+      // 知っている所まで歩いた。返事が来ていれば終わり、まだなら立って待つ
+      stage.current?.place("hero", { ...cellToScene(n, w.from[0], w.from[1]), face: w.face, stepping: false });
+      if (w.limit !== null) finish(w);
+      return;
+    }
+    const to = w.path[w.i];
+    const a = cellToScene(n, w.from[0], w.from[1]),
+      b = cellToScene(n, to[0], to[1]);
+    const f = faceOf(b.x - a.x, b.y - a.y);
+    const k = Math.min(1, (now - w.t0) / STEP_MS);
+    stage.current?.place("hero", { x: a.x + (b.x - a.x) * k, y: a.y + (b.y - a.y) * k, face: f, stepping: true });
+    if (k >= 1) {
+      arrive(to, f);
+      w.face = f;
+      w.from = to;
+      w.i++;
+      w.t0 = now;
+    }
+    w.raf = requestAnimationFrame(tick);
+  };
+  const startWalk = (path: Cell[]) => {
+    if (walkRef.current) finish(walkRef.current);
+    if (!path.length) return;
+    const here = atRef.current;
+    const w: Walk = { path, i: 0, start: here, from: here, face, t0: performance.now(), limit: null, raf: 0 };
+    walkRef.current = w;
+    if (path.length > 1) setMark(path[path.length - 1]);
+    w.raf = requestAnimationFrame(tick);
+  };
+  const settle = (walked: Cell[]) =>
+    new Promise<void>((resolve) => {
+      const w = walkRef.current;
+      if (!w) return resolve();
+      w.resolve = resolve;
+      const same = walked.every((c, i) => w.path[i]?.[0] === c[0] && w.path[i]?.[1] === c[1]);
+      if (!same || w.i > walked.length) {
+        // こちらの道と違う所で止まった（罠・ずれ・通信の失敗）: そこへ戻す
+        const back = walked.at(-1) ?? w.start;
+        setAt(back);
+        stage.current?.place("hero", { ...cellToScene(n, back[0], back[1]), face: w.face, stepping: false });
+        finish(w);
+        return;
+      }
+      w.limit = walked.length;
+      if (w.i >= w.limit) finish(w);
+    });
+
+  // ---- タップ・十字ボタン ----
+  const stopAt = useMemo(
+    () => new Set(map.objects.filter((o) => o.kind !== "OPENED").map((o) => cellKey(o.x, o.y))),
+    [map.objects],
+  );
+  const goTo = (target: Cell) => {
+    if (!canMove || walkRef.current) return;
+    // 出来事を通らない道があればそれを、無ければ近い道で出来事の所まで（サーバーもそこで止まる）
+    const path = findPath(map, atRef.current, target, seen, stopAt) ?? findPath(map, atRef.current, target, seen);
+    if (!path?.length) return;
+    const stop = path.findIndex(([x, y]) => stopAt.has(cellKey(x, y)));
+    onWalk(stop >= 0 ? path.slice(0, stop + 1) : path);
+  };
+  const step = (screen: 0 | 1 | 2 | 3, long = false) => {
+    if (!canMove || walkRef.current) return;
+    const f = screenToFacing(screen, stage.current?.dir() ?? dir);
+    const [dx, dy] = DIRS[f];
+    let [x, y] = atRef.current;
+    if (!isOpen(map, x + dx, y + dy)) {
+      setFace(faceOfFacing(f));
+      onBump?.();
+      return;
+    }
+    // 長押し: まっすぐ、突き当たり・分かれ道・出来事まで
+    const path: Cell[] = [];
+    do {
+      x += dx;
+      y += dy;
+      path.push([x, y]);
+      if (!long || stopAt.has(cellKey(x, y))) break;
+      const side = DIRS.some(([sx, sy], i) => i !== f && (i + 2) % 4 !== f && isOpen(map, x + sx, y + sy));
+      if (side) break;
+    } while (isOpen(map, x + dx, y + dy) && path.length < 20);
+    onWalk(path);
+  };
+
+  useImperativeHandle(ref, () => ({
+    step,
+    walk: startWalk,
+    settle,
+    leave: async () => {
+      const p = cellToScene(n, atRef.current[0], atRef.current[1]);
+      await stage.current?.fly({ ...p, z: FLOOR_H }, "in");
+    },
+    smile: () => stage.current?.smile("hero"),
+  }));
+
+  // 戦闘になったら、向かい合う所へ寄る。終わったら元の寄り方に戻す
+  const battling = !!foe;
+  const zoomBefore = useRef<number | null>(null);
+  useEffect(() => {
+    const c = stage.current;
+    if (!c) return;
+    if (battling) {
+      zoomBefore.current = c.zoom();
+      c.zoom(Math.max(zoomBefore.current, BATTLE_ZOOM));
+    } else if (zoomBefore.current !== null) {
+      c.zoom(zoomBefore.current);
+      zoomBefore.current = null;
+    }
+  }, [battling]);
+
+  // 撮影・E2E が、マスの画面の位置と今の様子を読む（scripts/dungeon-3d-capture.ts・tests/）
+  useEffect(() => {
+    (window as unknown as { __dgn?: unknown }).__dgn = {
+      at,
+      seen: [...seen],
+      cells: map.cells,
+      objects: map.objects,
+      walking: !!walkRef.current,
+      screenOf: (x: number, y: number) => stage.current?.screenOf(`f${cellKey(x, y)}`) ?? null,
+    };
+  });
+
+  const here = cellToScene(n, at[0], at[1]);
+  return (
+    <div className={`relative ${className ?? ""}`}>
+      <StageScene
+        key={floorKey}
+        ref={stage}
+        layout={layout}
+        gen={genDungeonVox}
+        intro={{ ...here, z: FLOOR_H }}
+        className="h-full w-full"
+        onTurn={setDir}
+        onGroundTap={(p) => goTo(sceneToCell(n, p.x, p.y))}
+        onItemTap={(id) => {
+          const it = layout.items.find((i) => i.id === id);
+          if (it) goTo(sceneToCell(n, it.x, it.y));
+        }}
+      >
+        <Automap map={map} seen={seen} at={at} dir={dir} />
+        {children}
+      </StageScene>
+    </div>
+  );
+}
+
+/** 小さなオートマップ（左上）。見たマスだけ。舞台と同じ向きに回す（上が画面の奥） */
+function Automap(props: { map: ViewMap; seen: Set<string>; at: Cell; dir: number }) {
+  const { map, seen, at } = props;
+  const ref = useRef<HTMLCanvasElement>(null);
+  const cs = 5;
+  useEffect(() => {
+    const ctx = ref.current?.getContext("2d");
+    if (!ctx) return;
+    const size = map.n * cs;
+    ctx.clearRect(0, 0, size, size);
+    const obj = new Map(map.objects.map((o) => [cellKey(o.x, o.y), o.kind]));
+    for (let y = 0; y < map.n; y++)
+      for (let x = 0; x < map.n; x++) {
+        const k = cellKey(x, y);
+        if (!seen.has(k)) continue;
+        const o = obj.get(k);
+        ctx.fillStyle = !isOpen(map, x, y)
+          ? "#3a56a8"
+          : o === "STAIRS"
+            ? "#ffd84d"
+            : o === "ENCOUNTER" || o === "BOSS"
+              ? "#f24e9c"
+              : o === "TREASURE"
+                ? "#f2a54b"
+                : "#cfe1ff";
+        ctx.fillRect(x * cs, y * cs, cs, cs);
+      }
+    ctx.fillStyle = "#ff5bb0";
+    ctx.fillRect(at[0] * cs, at[1] * cs, cs, cs);
+    ctx.fillStyle = "#fff";
+    ctx.fillRect(at[0] * cs + 2, at[1] * cs + 2, 1, 1);
+  }, [map, seen, at]);
+  // 舞台を回したぶんだけ、地図も回す（北が今の画面で出る向きへ。上 = 画面の奥）
+  const rot = facingToScreen(0, props.dir) * 90;
+  return (
+    <div
+      aria-hidden
+      className="pointer-events-none absolute left-2 top-2 z-[2] rounded-[5px] border-2 border-[#8fc4f0]/50 bg-[#060a1c]/85 p-[3px]"
+    >
+      <canvas
+        ref={ref}
+        width={map.n * cs}
+        height={map.n * cs}
+        className="block h-[55px] w-[55px] transition-transform duration-200 sm:h-[66px] sm:w-[66px]"
+        style={{ imageRendering: "pixelated", transform: `rotate(${rot}deg)` }}
+      />
+    </div>
+  );
+}

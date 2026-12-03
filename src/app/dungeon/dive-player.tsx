@@ -12,6 +12,7 @@
 //    正誤もダメージもサーバーが決める。クライアントは選択肢の番号しか送らない。
 
 import { useEffect, useRef, useState } from "react";
+import { useTimeout } from "@/lib/hooks/use-timeout";
 import { PixelAvatar } from "@/components/pixel-avatar";
 import type { BattleLog } from "@/lib/dungeon/battle";
 import { startDive, act, type DiveView } from "./session-actions";
@@ -19,6 +20,8 @@ import type { BattleCommand } from "@/lib/dungeon/battle";
 import type { Choice } from "@/lib/dungeon/session";
 import type { Facing } from "@/lib/dungeon/map";
 import { FirstPersonView } from "./first-person-view";
+import { DungeonStage, type DungeonStageHandle } from "./dungeon-stage";
+import { pathDirs } from "@/lib/dungeon/map3d";
 import { ChestReveal } from "./chest-reveal";
 import { useDungeonBgm, DungeonBgmToggle } from "./bgm";
 
@@ -158,6 +161,35 @@ function Gauge(props: { label: string; now: number; max: number; color: string }
   );
 }
 
+/** 舞台の下に重ねる、敵の名前と HP */
+function FoeBar(props: { foe: NonNullable<DiveView["foe"]> }) {
+  const f = props.foe;
+  return (
+    <span className="pointer-events-none absolute bottom-1.5 left-2 right-2 z-[2] flex items-center gap-2 font-pixel text-[10px] tracking-wide text-[#ffb3d6] [text-shadow:1px_1px_0_#000]">
+      <span>
+        {f.name}
+        {f.charging && <span className="ml-1 text-lemon">…ためている！</span>}
+        {f.rapid && <span className="ml-1 text-[#9fd0ff]">○×</span>}
+      </span>
+      <span className="h-2 w-[92px] rounded-sm border-2 border-[#cfe1ff]/60 bg-black/50">
+        <span
+          className="block h-full bg-pinkhot transition-[width] duration-300"
+          style={{ width: `${(f.hp / f.maxHp) * 100}%` }}
+        />
+      </span>
+    </span>
+  );
+}
+
+/** 十字ボタンの三角（上向きを回して使う） */
+function CrossIcon(props: { screen: 0 | 1 | 2 | 3 }) {
+  return (
+    <svg viewBox="0 0 16 16" width={16} height={16} aria-hidden style={{ transform: `rotate(${props.screen * 90}deg)` }}>
+      <path d="M8 2.5 L14 13 H2 Z" fill="currentColor" />
+    </svg>
+  );
+}
+
 export function DivePlayer(props: {
   canDive: boolean;
   diveKind: "daily" | "bonus" | "earned" | null;
@@ -166,7 +198,10 @@ export function DivePlayer(props: {
   avatarAccent?: string;
   baseDepth: number;
   initialView: DiveView | null;
+  /** 一人称の迷路で遊ぶ（?fp。見下ろし 3D に替えた後もしばらく残す） */
+  firstPerson?: boolean;
 }) {
+  const fp = !!props.firstPerson;
   const [view, setView] = useState<DiveView | null>(props.initialView);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -281,6 +316,51 @@ export function DivePlayer(props: {
     }
   };
 
+  // --- 見下ろし 3D: タップ・十字ボタンで歩く ---
+  // サーバーの返事を待たずに歩き出し、返ってきた「歩いたマス」に合わせて止めてから状態を取り込む（1 往復）
+  const stageRef = useRef<DungeonStageHandle>(null);
+  const walk = async (path: [number, number][]) => {
+    if (busy || !view?.map || !path.length) return;
+    const dirs = pathDirs([view.map.x, view.map.y], path);
+    if (!dirs.length) return;
+    setBusy(true);
+    setError(null);
+    stageRef.current?.walk(path);
+    try {
+      const r = await act(view.runId, { type: "path", dirs });
+      if (!r.ok) {
+        await stageRef.current?.settle([]);
+        setError(r.error);
+        return;
+      }
+      await stageRef.current?.settle(r.walked ?? []);
+      if (!r.noop) apply(r.view);
+    } catch {
+      await stageRef.current?.settle([]);
+      setError("うまく つながらなかった。もういちど。");
+    } finally {
+      setBusy(false);
+    }
+  };
+  /** 十字ボタンの長押し: 押してすぐ 1 歩、そのまま押していれば突き当たり（分かれ道）まで */
+  const { schedule } = useTimeout();
+  const crossHold = useRef<(() => void) | null>(null);
+  const crossDown = (screen: 0 | 1 | 2 | 3) => {
+    crossUp();
+    crossHold.current = schedule(() => {
+      crossHold.current = null;
+      stageRef.current?.step(screen, true);
+    }, 380);
+  };
+  const crossUp = () => {
+    crossHold.current?.();
+    crossHold.current = null;
+  };
+  const crossClick = (screen: 0 | 1 | 2 | 3) => {
+    // 長押しで走り出していたら、離したときの click では歩かない
+    if (busy) return;
+    stageRef.current?.step(screen);
+  };
   const begin = () => {
     bgm.start(); // クリックの中で鳴らし始める（往復の後だと自動再生制限に掛かる）
     return send(() => startDive());
@@ -290,7 +370,15 @@ export function DivePlayer(props: {
   const answer = (choiceIndex: number) =>
     send(() => act(view!.runId, { type: "answer", choiceIndex }));
   const next = () => send(() => act(view!.runId, { type: "next" }));
-  const choose = (choice: Choice) => send(() => act(view!.runId, { type: "choice", choice }));
+  const choose = (choice: Choice) =>
+    send(async () => {
+      // 降りる: 階段へ寄りながら暗転する間にサーバーへ（次の階は丸く明ける）
+      if (choice === "descend" && !fp && stageRef.current) {
+        const [r] = await Promise.all([act(view!.runId, { type: "choice", choice }), stageRef.current.leave()]);
+        return r;
+      }
+      return act(view!.runId, { type: "choice", choice });
+    });
   const turn = (d: -1 | 1) => {
     buzz(8);
     setFacing(((facing + d + 4) % 4) as Facing);
@@ -370,6 +458,12 @@ export function DivePlayer(props: {
       if (!isNav) return;
       e.preventDefault();
       if (!exploring) return;
+      if (!fp) {
+        // 見下ろし: 画面の上下左右へ 1 マス（回した向きは舞台が読み替える）
+        const screen = k === "arrowup" || k === "w" ? 0 : k === "arrowright" || k === "d" ? 1 : k === "arrowdown" || k === "s" ? 2 : 3;
+        stageRef.current?.step(screen);
+        return;
+      }
       if (k === "arrowup" || k === "w") step(1);
       else if (k === "arrowdown" || k === "s") step(-1);
       else if (k === "arrowleft" || k === "a") turn(-1);
@@ -378,7 +472,7 @@ export function DivePlayer(props: {
     addEventListener("keydown", onKey);
     return () => removeEventListener("keydown", onKey);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [inExplore, exploring, facing, view?.runId]);
+  }, [inExplore, exploring, facing, view?.runId, fp]);
 
   // 決着したらファンファーレ
   useEffect(() => {
@@ -426,6 +520,39 @@ export function DivePlayer(props: {
       ? [...shown, ...queue.slice(0, 1)].reverse().find((l) => l.chest)?.chest
       : undefined;
 
+  // 出口（潜行が終わる危険ボタン。確認を挟む）
+  const exitButton = leaveConfirm ? (
+  <span className="flex items-center gap-1.5 text-[11.5px] font-bold">
+    ここで帰る？
+    <button
+      type="button"
+      onClick={() => choose("leave")}
+      disabled={busy}
+      className="btn8 h-10 px-3 text-[11.5px] tracking-normal disabled:opacity-50"
+      style={{ borderColor: "var(--pink-hot)" }}
+    >
+      🚪 帰る
+    </button>
+    <button
+      type="button"
+      onClick={() => setLeaveConfirm(false)}
+      className="btn8 h-10 px-3 text-[11.5px] tracking-normal"
+    >
+      やめる
+    </button>
+  </span>
+) : (
+  <button
+    type="button"
+    onClick={() => setLeaveConfirm(true)}
+    disabled={busy}
+    title="戦利品を持って地上へ戻る"
+    className="btn8 h-10 px-3 text-[11.5px] tracking-normal disabled:opacity-50"
+  >
+    🚪 出口
+  </button>
+);
+
   return (
     <div className="space-y-3">
       {/* ステータス */}
@@ -447,7 +574,26 @@ export function DivePlayer(props: {
       </div>
 
       {/* 舞台: 迷路の一人称ビュー（無ければアバターだけ） */}
-      {v.map ? (
+      {v.map && !fp ? (
+        // 見下ろし 3D。スマホは正方形（戦闘中は低くして問いが入るように）、PC は一人称と同じ 4:3 の高さ頭打ち
+        <DungeonStage
+          ref={stageRef}
+          map={v.map}
+          floorKey={`${v.runId}:${v.floor}`}
+          avatarSprite={props.avatarSprite}
+          foe={v.phase === "BATTLE" && v.foe ? { sprite: v.foe.sprite } : null}
+          hideHere={!!chest}
+          canMove={exploring}
+          onWalk={walk}
+          onBump={() => buzz(40)}
+          className={`mx-auto w-full overflow-hidden rounded-lg border-2 border-line8 bg-[#0b1130] sm:aspect-[4/3] sm:max-w-[calc(min(52dvh,520px)*4/3)] ${
+            v.phase === "BATTLE" ? "aspect-[4/3]" : "aspect-square"
+          }`}
+        >
+          {chest && <ChestReveal key={chest.stage} chest={chest} />}
+          {v.foe && <FoeBar foe={v.foe} />}
+        </DungeonStage>
+      ) : v.map ? (
         // PC では横幅いっぱいの 4:3 が縦 1000px 級になり操作パッドが画面外へ出ていた。
         // 高さを画面の 52%（上限 520px）で頭打ちにし、幅はそれに合わせて中央寄せ
         <div className="relative mx-auto aspect-[4/3] w-full overflow-hidden rounded-lg border-2 border-line8 bg-[#0b1130] sm:max-w-[calc(min(52dvh,520px)*4/3)]">
@@ -461,21 +607,7 @@ export function DivePlayer(props: {
           <span className="absolute left-2 top-1 font-pixel text-[11px] tracking-widest text-[#cfe1ff] [text-shadow:1px_1px_0_#000]">
             {FACING_LABEL[facing]}
           </span>
-          {v.foe && (
-            <span className="absolute bottom-1.5 left-2 right-2 flex items-center gap-2 font-pixel text-[10px] tracking-wide text-[#ffb3d6] [text-shadow:1px_1px_0_#000]">
-              <span>
-                {v.foe.name}
-                {v.foe.charging && <span className="ml-1 text-lemon">…ためている！</span>}
-                {v.foe.rapid && <span className="ml-1 text-[#9fd0ff]">○×</span>}
-              </span>
-              <span className="h-2 w-[92px] rounded-sm border-2 border-[#cfe1ff]/60 bg-black/50">
-                <span
-                  className="block h-full bg-pinkhot transition-[width] duration-300"
-                  style={{ width: `${(v.foe.hp / v.foe.maxHp) * 100}%` }}
-                />
-              </span>
-            </span>
-          )}
+          {v.foe && <FoeBar foe={v.foe} />}
         </div>
       ) : (
         <div className="relative flex min-h-[96px] items-end justify-between rounded-lg border-2 border-line8 bg-quotebg px-4 py-3">
@@ -613,6 +745,37 @@ export function DivePlayer(props: {
             </button>
           </div>
         </div>
+      ) : v.phase === "EXPLORE" && !fp ? (
+        // 見下ろし: 床をタップして歩くのが主。十字ボタン（画面の上下左右・長押しで突き当たりまで）を右に、出口を左に
+        <div className="flex items-end justify-between gap-3 select-none [touch-action:manipulation]">
+          <div className="pb-1">{exitButton}</div>
+          <div className="grid w-[150px] shrink-0 grid-cols-3 grid-rows-3 gap-1">
+            {(
+              [
+                [0, "col-start-2 row-start-1", "上へ"],
+                [3, "col-start-1 row-start-2", "左へ"],
+                [1, "col-start-3 row-start-2", "右へ"],
+                [2, "col-start-2 row-start-3", "下へ"],
+              ] as const
+            ).map(([d, pos, label]) => (
+              <button
+                key={d}
+                type="button"
+                aria-label={label}
+                disabled={busy}
+                onClick={() => crossClick(d)}
+                onPointerDown={(e) => e.button === 0 && crossDown(d)}
+                onPointerUp={crossUp}
+                onPointerLeave={crossUp}
+                onPointerCancel={crossUp}
+                onContextMenu={(e) => e.preventDefault()}
+                className={`btn8 grid h-11 place-items-center p-0 disabled:opacity-50 ${pos}`}
+              >
+                <CrossIcon screen={d} />
+              </button>
+            ))}
+          </div>
+        </div>
       ) : v.phase === "EXPLORE" ? (
         // 操作パッド。いちばん押す「すすむ」を横幅いっぱいの太いバーに、回転は両脇の曲がり矢印。
         // 後退と出口は 2 段目に小さく、出口は確認を挟む（潜行が終わる危険ボタン）
@@ -670,37 +833,7 @@ export function DivePlayer(props: {
               <TriIcon dir="down" size={12} />
               もどる
             </button>
-            {leaveConfirm ? (
-              <span className="flex items-center gap-1.5 text-[11.5px] font-bold">
-                ここで帰る？
-                <button
-                  type="button"
-                  onClick={() => choose("leave")}
-                  disabled={busy}
-                  className="btn8 h-10 px-3 text-[11.5px] tracking-normal disabled:opacity-50"
-                  style={{ borderColor: "var(--pink-hot)" }}
-                >
-                  🚪 帰る
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setLeaveConfirm(false)}
-                  className="btn8 h-10 px-3 text-[11.5px] tracking-normal"
-                >
-                  やめる
-                </button>
-              </span>
-            ) : (
-              <button
-                type="button"
-                onClick={() => setLeaveConfirm(true)}
-                disabled={busy}
-                title="戦利品を持って地上へ戻る"
-                className="btn8 h-10 px-3 text-[11.5px] tracking-normal disabled:opacity-50"
-              >
-                🚪 出口
-              </button>
-            )}
+            {exitButton}
           </div>
         </div>
       ) : v.phase === "CHOICE" ? (

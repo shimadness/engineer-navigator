@@ -18,6 +18,7 @@ SESエンジニアの成長をデータ化するアプリ。構想・設計は d
 - docs/ops/account-migration.md — 会社アカウント→個人アカウントの差し替え手順（環境変数の一覧・OAuth の作り直し・順番と戻し方）。値は書かない
 - docs/design/sprite-stack-plan.md — キャラ・おさんぽ・ダンジョンの3D化（スプライトスタッキング・8方向・素材は MagicaVoxel の .vox）。段階と決定事項
 - docs/design/myhome-3d-plan.md — マイホームの 3D 箱庭（リビング・デスク）。広さ・見せ方・2D との共通データ（家具・ガジェットの % ⇔ 部屋の座標）
+- docs/design/dungeon-3d-plan.md — ダンジョンの見下ろし 3D（箱庭・90° ずつ回す・タップで歩く）。決定事項・段階と進み具合・重さ。一人称は `/dungeon?fp` で残している
 
 ## スタック
 Next.js 16 (App Router / Server Actions) + Prisma 7 + PostgreSQL 16 (pgvector, port 5433) + Claude API
@@ -57,4 +58,6 @@ npm run sns:post          # 撮った1枚をXに投稿（キー未設定ならdr
 - ANTHROPIC_API_KEY が未設定でも週報提出は成功し、解析だけ FAILED になる（この挙動は仕様）
 - キャラの3D表示は src/lib/stack/（純ロジック）と src/components/stack-sprite.tsx 経由。原本は public/**/vox/*.vox（MagicaVoxel で直す）。
   線の色・傾き・層の厚みは src/lib/stack/style.ts の STACK_STYLE だけで変える。撮影で止めるときは ?nospin か window.__STACK_STATIC__
+- ダンジョンの見下ろし 3D は src/lib/dungeon/map3d.ts（並べ方・純ロジック）と src/app/dungeon/dungeon-stage.tsx 経由。進行の判定（session.ts）は今のまま。
+  見えるマスは map.ts の visibleFrom（サーバーとクライアントで同じ）。タップで数マス歩くのは act の path（walk.ts が 1 歩ずつ doMove）
 - おさんぽの島（3D）はビオームごとの仕様表 src/lib/walk/island3d.ts の ISLAND_3D から起こす。出会い・拾い物は 2D と同じ world.ts の決まりを使う（3D 側で別に決めない）

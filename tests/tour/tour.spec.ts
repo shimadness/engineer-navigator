@@ -5,6 +5,7 @@ import {
   closeTutorialIfShown,
   captureScreen,
 } from "./helpers";
+import type { Page } from "@playwright/test";
 
 // 機能ツアー（docs/bug-triage.md）: テスト用アカウント（seedのデモユーザー）で全画面を一周する。
 //
@@ -280,34 +281,37 @@ tour("dungeon", "ダンジョン: 潜行が始まり、迷路を歩くと何か�
   await page.getByRole("button", { name: /潜る/ }).click();
   await expect(page.getByText(/地下\d+階/).first()).toBeVisible();
 
-  // メッセージはクリックで送る。十字キー（進む）が出るまで送り続ける（tests/e2e/smoke.spec.ts と同じ手順）
-  const forward = page.getByRole("button", { name: "進む" });
+  // メッセージはクリックで送る。十字ボタン（上へ）が出るまで送り続ける
+  const up = page.getByRole("button", { name: "上へ" });
   const log = page.locator("div.max-h-\\[150px\\]");
-  for (let i = 0; i < 8 && !(await forward.isVisible()); i++) {
+  for (let i = 0; i < 8 && !(await up.isVisible()); i++) {
     await log.click();
     await page.waitForTimeout(300);
   }
-  await expect(forward).toBeVisible();
-  await expect(page.getByLabel("迷宮の一人称ビュー")).toBeVisible();
+  await expect(up).toBeVisible();
+  // 見下ろし 3D の舞台（一人称は ?fp でしばらく残している）
+  await expect(page.locator("[data-stage-scene]")).toBeVisible();
 
-  // 壁に当たっても進めるよう、向きを変えながら数手歩く
+  // 見えている行き先（出来事を先に）をタップして歩く。出来事のマスで止まる
   const anyNext = page
     .getByRole("button", { name: /パス/ })
     .or(page.getByRole("button", { name: "▶ つぎへ" }))
-    .or(page.getByRole("button", { name: "とじる" }))
-    .or(forward);
-  for (let i = 0; i < 6; i++) {
-    if (!(await forward.isVisible())) break;
-    await forward.click();
-    await page.waitForTimeout(400);
-    if (await forward.isVisible()) await page.getByRole("button", { name: "右を向く" }).click();
-    else break;
+    .or(page.getByRole("button", { name: "とじる" }));
+  const atOf = () => page.evaluate(() => (window as unknown as { __dgn?: { at: [number, number] } }).__dgn?.at);
+  const start = await atOf();
+  for (let i = 0; i < 6 && (await up.isVisible()); i++) {
+    const t = await dungeonTarget(page);
+    if (!t) break;
+    await page.mouse.click(t.x, t.y);
+    await page.waitForTimeout(1500);
   }
-  for (let i = 0; i < 8 && !(await anyNext.first().isVisible()); i++) {
+  for (let i = 0; i < 8 && !(await anyNext.or(up).first().isVisible()); i++) {
     await log.click();
     await page.waitForTimeout(300);
   }
-  await expect(anyNext.first()).toBeVisible();
+  await expect(anyNext.or(up).first()).toBeVisible();
+  // 歩けた（タップした所へ動いた）
+  expect(await atOf()).not.toEqual(start);
   await assertHealthy();
 });
 
@@ -408,3 +412,48 @@ tour("sales-home", "営業: ホームと週報が開ける", ["/", "/report"], a
   await expect(page.getByRole("heading", { name: "今週の週報" })).toBeVisible();
   await assertHealthy();
 });
+
+/**
+ * 見下ろし 3D のダンジョンで、舞台の中に見えている行き先を 1 つ選んで画面の位置を返す（無ければ null）。
+ * 見えている出来事（宝箱・影・たき火・階段）を先に、無ければ今いる所からいちばん遠い見えている床。
+ * dungeon-stage.tsx が window.__dgn にマスの画面の位置を出している
+ */
+async function dungeonTarget(page: Page): Promise<{ x: number; y: number } | null> {
+  return page.evaluate(() => {
+    type G = {
+      at: [number, number];
+      seen: string[];
+      cells: string[];
+      objects: { x: number; y: number; kind: string }[];
+      screenOf: (x: number, y: number) => { x: number; y: number } | null;
+    };
+    const g = (window as unknown as { __dgn?: G }).__dgn;
+    const cv = document.querySelector("[data-stage-scene]")?.getBoundingClientRect();
+    if (!g || !cv) return null;
+    const seen = new Set(g.seen);
+    const inView = (x: number, y: number) => {
+      const s = g.screenOf(x, y);
+      if (!s) return null;
+      const px = cv.left + s.x,
+        py = cv.top + s.y;
+      // 右上のボタン・左上の地図にかからない所
+      return px > cv.left + 12 && px < cv.right - 12 && py > cv.top + 60 && py < cv.bottom - 12 ? { x: px, y: py } : null;
+    };
+    for (const o of g.objects) {
+      if (o.kind === "OPENED" || !seen.has(`${o.x},${o.y}`) || (o.x === g.at[0] && o.y === g.at[1])) continue;
+      const p = inView(o.x, o.y);
+      if (p) return p;
+    }
+    let best: { x: number; y: number } | null = null,
+      far = 0;
+    g.cells.forEach((row, y) =>
+      [...row].forEach((c, x) => {
+        if (c !== "." || !seen.has(`${x},${y}`)) return;
+        const d = Math.abs(x - g.at[0]) + Math.abs(y - g.at[1]);
+        const p = d > far ? inView(x, y) : null;
+        if (p) [best, far] = [p, d];
+      }),
+    );
+    return best;
+  });
+}

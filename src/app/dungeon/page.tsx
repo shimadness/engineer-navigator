@@ -24,7 +24,9 @@ import { PrepPanel } from "./prep-panel";
 
 const RARITY_ORDER: Rarity[] = ["UR", "SSR", "SR", "R", "N"];
 
-export default async function DungeonPage() {
+export default async function DungeonPage(props: { searchParams: Promise<{ fp?: string }> }) {
+  // ?fp: 一人称の迷路（見下ろし 3D に替えた後もしばらく残す）
+  const firstPerson = (await props.searchParams).fp !== undefined;
   const user = await getCurrentUser();
   const midnight = (() => {
     const d = new Date();
@@ -60,6 +62,7 @@ export default async function DungeonPage() {
           avatarAccent={stats.genes?.dominant.color}
           baseDepth={baseDepthOf(stats)}
           initialView={activeDive}
+          firstPerson={firstPerson}
         />
         {!activeDive && (
           <PrepPanel prep={prep} divesToday={divesToday} canDive={state.canDive} />

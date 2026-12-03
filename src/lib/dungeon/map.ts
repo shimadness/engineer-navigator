@@ -55,11 +55,36 @@ export function findEvent(map: FloorMap, x: number, y: number): CellKind | undef
   return map.events[cellKey(x, y)];
 }
 
-/** 自分のマスと隣接4マスを「見た」ことにする */
+/**
+ * 今いるマスから見えるマス（"x,y"）: 4 方向にまっすぐ壁まで＋その通路のまわり 1 マス（両脇の壁・脇道の入口）。
+ * 見下ろし 3D（map3d.ts）で通路の先が見えるように。2026-12-03 オーナー決定「まっすぐ壁まで」
+ */
+export function visibleFrom(map: Pick<FloorMap, "n" | "cells">, x: number, y: number): string[] {
+  const out = new Set<string>();
+  const around = (cx: number, cy: number) => {
+    for (let dy = -1; dy <= 1; dy++)
+      for (let dx = -1; dx <= 1; dx++) {
+        const nx = cx + dx,
+          ny = cy + dy;
+        if (nx >= 0 && ny >= 0 && nx < map.n && ny < map.n) out.add(cellKey(nx, ny));
+      }
+  };
+  around(x, y);
+  for (const [dx, dy] of DIRS) {
+    for (let k = 1; k < map.n; k++) {
+      const cx = x + dx * k,
+        cy = y + dy * k;
+      if (!isOpen(map, cx, cy)) break;
+      around(cx, cy);
+    }
+  }
+  return [...out];
+}
+
+/** 今いるマスから見えるマス（visibleFrom）を「見た」ことにする */
 export function markSeen(map: FloorMap, x: number, y: number): FloorMap {
   const seen = new Set(map.seen);
-  seen.add(cellKey(x, y));
-  for (const [dx, dy] of DIRS) seen.add(cellKey(x + dx, y + dy));
+  for (const k of visibleFrom(map, x, y)) seen.add(k);
   return { ...map, seen: [...seen] };
 }
 

@@ -36,6 +36,7 @@ import {
   type Move,
 } from "@/lib/dungeon/session";
 import { cellKey, type Facing, type ViewObjectKind } from "@/lib/dungeon/map";
+import { walkPath, isFacing } from "@/lib/dungeon/walk";
 import {
   loadCandidates,
   loadRecentAsked,
@@ -320,9 +321,13 @@ export async function act(
     | { type: "answer"; choiceIndex: number }
     | { type: "battle"; command: BattleCommand }
     | { type: "move"; dir: Facing; facing: Facing }
+    /** タップで数マス歩く（見下ろし 3D）。出来事・壁で止まる。walked に歩いたマスの列を返す */
+    | { type: "path"; dirs: Facing[] }
     | { type: "next" }
     | { type: "choice"; choice: Choice }
-): Promise<{ ok: true; view: DiveView; noop?: boolean } | { ok: false; error: string }> {
+): Promise<
+  { ok: true; view: DiveView; noop?: boolean; walked?: [number, number][] } | { ok: false; error: string }
+> {
   const user = await getCurrentUser();
   const run = await prisma.dungeonRun.findUnique({ where: { id: runId } });
   if (!run || run.userId !== user.id || run.status !== "ACTIVE" || !run.state) {
@@ -330,6 +335,7 @@ export async function act(
   }
 
   let state = normalizeState(run.state);
+  let walked: [number, number][] | undefined;
 
   // フェーズと行動の整合はサーバーが判定する（不正な組み合わせは黙って無視）
   if (action.type === "answer" && state.phase === "BATTLE" && state.foe?.question) {
@@ -377,6 +383,11 @@ export async function act(
     if (!ok(action.dir) || !ok(action.facing)) return { ok: true, view: toView(run.id, state) };
     const move: Move = { dir: action.dir, facing: action.facing };
     state = doMove(state, move, rng);
+  } else if (action.type === "path" && state.phase === "EXPLORE") {
+    if (!Array.isArray(action.dirs) || !action.dirs.every(isFacing)) return { ok: true, view: toView(run.id, state) };
+    const r = walkPath(state, action.dirs, rng);
+    state = r.state;
+    walked = r.walked;
   } else if (action.type === "next" && (state.phase === "EVENT" || state.phase === "INTRO")) {
     state = doNext(state);
   } else if (
@@ -395,7 +406,7 @@ export async function act(
     await persistEnd(user.id, run.id, state);
     revalidatePath("/dungeon");
     revalidatePath("/home");
-    return { ok: true, view: toView(run.id, state) };
+    return { ok: true, view: toView(run.id, state), walked };
   }
 
   // 戦闘が続くなら次の問いを載せる
@@ -405,7 +416,7 @@ export async function act(
     where: { id: run.id },
     data: { depth: state.depth, state: state as unknown as object },
   });
-  return { ok: true, view: toView(run.id, state) };
+  return { ok: true, view: toView(run.id, state), walked };
 }
 
 /** 決着。戦利品を配って潜行を閉じる（敗走でも戦利品は持ち帰れる） */
