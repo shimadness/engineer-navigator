@@ -221,7 +221,14 @@ export type StageControl = {
 };
 type ScenePoint = { x: number; y: number; z: number };
 /** control.place で置く位置と姿（face は場面の向き。省略時は並べ方の face） */
-type Placed2 = { x: number; y: number; face?: number; stepping?: boolean };
+type Placed2 = {
+  x: number;
+  y: number;
+  face?: number;
+  stepping?: boolean;
+  /** 床から浮かせる高さ（ボクセル。跳ねる・ガタつく。影は床に残す） */
+  lift?: number;
+};
 type Fly = {
   mode: "in" | "out";
   to: ScenePoint;
@@ -975,7 +982,7 @@ export function StageScene(props: {
         let st = fitted(l.stack, it.maxH);
         if (st && !still) st = gimmickRef.current?.skin(it.id, st, now) ?? st;
         let d = it.faceCamera ? 0 : dir + (w ? w.face : (pl?.face ?? it.face ?? 0));
-        let z = L.groundZ + pos.z;
+        let z = L.groundZ + pos.z + (pl?.lift ?? 0);
         if (l.model) {
           const smiling = !still && (smileUntil.get(it.id) ?? 0) > now;
           const held = !!w && w.holdUntil > now;

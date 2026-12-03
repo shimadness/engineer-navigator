@@ -6,7 +6,7 @@
 // 潜行はその DB の中で 1 回使う（進行中の潜行があればその続きから）。
 
 import { chromium, type Browser, type BrowserContext, type Page } from "@playwright/test";
-import { mkdirSync, renameSync } from "node:fs";
+import { mkdirSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 const BASE = process.env.BASE ?? "http://localhost:3123";
@@ -319,12 +319,80 @@ async function descend(browser: Browser, kind: Kind) {
   await closeWithVideo(ctx, page, `dungeon-3d-${kind}-descend`);
 }
 
+// ---------------------------------------------------------------------------
+// 演出: 宝箱・影に向かって歩き、着いた前後を舞台だけ連写する（fx/<回>-<コマ>.png）。影 → 正体・箱がガタつく → 開くの確認用
+// ---------------------------------------------------------------------------
+async function fx(browser: Browser, kind: Kind) {
+  const { ctx, page } = await open(browser, kind, true);
+  await startDive(page);
+  const dir = join(OUT, "fx");
+  mkdirSync(dir, { recursive: true });
+  const stage = page.locator("[data-stage-scene]");
+  const want = new Set((process.env.FX ?? "TREASURE,ENCOUNTER,BOSS").split(","));
+  for (let i = 0; i < Number(process.env.FX_TRIES ?? 12) && want.size; i++) {
+    const t = await page.evaluate((kinds) => {
+      type G = {
+        at: [number, number];
+        seen: string[];
+        objects: { x: number; y: number; kind: string }[];
+        screenOf: (x: number, y: number) => { x: number; y: number } | null;
+      };
+      const g = (window as unknown as { __dgn?: G }).__dgn;
+      const cv = document.querySelector("[data-stage-scene]")?.getBoundingClientRect();
+      if (!g || !cv) return null;
+      const o = g.objects
+        .filter((o) => kinds.includes(o.kind) && g.seen.includes(`${o.x},${o.y}`))
+        .sort((a, b) => Math.abs(a.x - g.at[0]) + Math.abs(a.y - g.at[1]) - (Math.abs(b.x - g.at[0]) + Math.abs(b.y - g.at[1])))[0];
+      const s = o && g.screenOf(o.x, o.y);
+      if (!o || !s) return null;
+      const x = cv.left + s.x,
+        y = cv.top + s.y - 4;
+      // 画面の外（舞台の外・上のボタンの所）は狙わない
+      return x > cv.left + 12 && x < cv.right - 12 && y > cv.top + 60 && y < cv.bottom - 12 ? { x, y, kind: o.kind } : null;
+    }, [...want]);
+    if (!t) {
+      const f = (await target(page, "explore")) ?? (await target(page, "floor"));
+      if (!f) break;
+      await tap(page, kind, f);
+      if (want.has("TRAP")) {
+        // 罠は見えないので、歩くたびに撮って、踏んでいた回だけ残す
+        const shots: Buffer[] = [];
+        for (let k = 0; k < 20; k++) {
+          shots.push(await stage.screenshot());
+          await page.waitForTimeout(60);
+        }
+        if (await page.getByText("いやな よかん").isVisible()) {
+          want.delete("TRAP");
+          shots.forEach((b, k) => writeFileSync(join(dir, `${kind}-TRAP-${String(k).padStart(2, "0")}.png`), b));
+        }
+      } else await page.waitForTimeout(1500);
+      // 階段に着いたら降りて、次の階で探す
+      const down = page.getByRole("button", { name: /降りる/ });
+      if (await down.isVisible()) {
+        await down.click();
+        await page.waitForTimeout(3500);
+      }
+      if (!(await toExplore(page))) break;
+      continue;
+    }
+    want.delete(t.kind);
+    await tap(page, kind, t);
+    for (let k = 0; k < 24; k++) {
+      await stage.screenshot({ path: join(dir, `${kind}-${t.kind}-${String(k).padStart(2, "0")}.png`) });
+      await page.waitForTimeout(90);
+    }
+    if (!(await toExplore(page))) break;
+  }
+  await closeWithVideo(ctx, page, `dungeon-3d-${kind}-fx`);
+}
+
 async function main() {
   const what = process.argv[2] ?? "shots";
   const browser = await chromium.launch();
   try {
     if (what === "shots") for (const k of (process.env.KIND ?? "pc,sp").split(",") as Kind[]) await shots(browser, k);
     if (what === "perf") await perf(browser);
+    if (what === "fx") for (const k of (process.env.KIND ?? "pc").split(",") as Kind[]) await fx(browser, k);
     if (what === "descend") for (const k of (process.env.KIND ?? "pc").split(",") as Kind[]) await descend(browser, k);
   } finally {
     await browser.close();

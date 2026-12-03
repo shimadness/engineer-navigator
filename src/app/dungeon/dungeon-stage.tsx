@@ -10,8 +10,13 @@
 // - 回す: ◀ ▶・横スワイプで 90° ずつ。十字ボタンは画面の上下左右のまま（回した向きで迷路の向きを読み替える）。
 // - 戦闘: 出会ったマスの上で、画面の左に主役・右に敵が向かい合い、そこへ寄る。
 // - 階が変わったら、舞台を作り直して丸く明ける（StageScene の intro）。降りるときは階段へ寄りながら暗転（fly "in"）。
+// - 演出: 敵は踏んだ所に影のまま一瞬出てから正体に変わる。宝箱は主役の横に出て、ガタついてから開く（光・中身・レア度は
+//   chest-reveal を箱の上に重ねる）。罠を踏むと跳ねる（jump）。動きを減らす設定なら跳ねる・ガタつくは出さない。
 
-import { useEffect, useImperativeHandle, useMemo, useRef, useState, type ReactNode, type Ref } from "react";
+import { useEffect, useEffectEvent, useImperativeHandle, useMemo, useRef, useState, type ReactNode, type Ref } from "react";
+import type { BattleLog } from "@/lib/dungeon/battle";
+import { useTimeout } from "@/lib/hooks/use-timeout";
+import { ChestReveal } from "./chest-reveal";
 import { StageScene, type StageControl } from "@/components/stage-scene";
 import { AVATAR_VOX_PALETTE } from "@/components/pixel-avatar-data";
 import { DIRS, cellKey, isOpen, visibleFrom } from "@/lib/dungeon/map";
@@ -35,6 +40,11 @@ import type { DiveView } from "./session-actions";
 const STEP_MS = 230;
 /** 戦闘で寄る段（StageScene の寄る段） */
 const BATTLE_ZOOM = 2;
+/** 敵が影のままでいる時間（ms）。この間に敵の絵を読む */
+const VEIL_MS = 520;
+
+const reducedMotion = () =>
+  typeof window !== "undefined" && !!window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
 
 type Cell = [number, number];
 type ViewMap = NonNullable<DiveView["map"]>;
@@ -52,6 +62,8 @@ export type DungeonStageHandle = {
   smile: () => void;
   /** 舞台を小さく揺らす（主役がダメージを受けた。動きを減らす設定なら揺らさない） */
   shake: () => void;
+  /** 主役が跳ねる（罠を踏んだ） */
+  jump: () => void;
 };
 
 export function DungeonStage(props: {
@@ -59,9 +71,9 @@ export function DungeonStage(props: {
   /** 階が変わったら舞台を作り直す（丸く明ける） */
   floorKey: string;
   avatarSprite: string;
-  foe: { sprite: string } | null;
-  /** 主役のマスの出来事を隠す（宝箱の開封演出を上に重ねている間） */
-  hideHere?: boolean;
+  foe: { sprite: string; boss?: boolean } | null;
+  /** 開けている宝箱（主役の横に箱を出し、開封演出を上に重ねる） */
+  chest?: NonNullable<BattleLog["chest"]>;
   /** 歩いてよいか（探索中で、文字送り・通信の最中でない） */
   canMove: boolean;
   /** 歩く道が決まった（サーバーへ送る）。道は今いるマスを含まない */
@@ -72,7 +84,7 @@ export function DungeonStage(props: {
   children?: ReactNode;
   ref?: Ref<DungeonStageHandle>;
 }) {
-  const { map, foe, floorKey, avatarSprite, hideHere, canMove, onWalk, onBump, className, children, ref } = props;
+  const { map, foe, floorKey, avatarSprite, chest, canMove, onWalk, onBump, className, children, ref } = props;
   const stage = useRef<StageControl>(null);
   const boxRef = useRef<HTMLDivElement>(null);
   // サーバーの状態が変わったら（歩き終えて取り込んだ・階が変わった）、表示の位置をそこに合わせる
@@ -89,12 +101,22 @@ export function DungeonStage(props: {
     setFace(faceOfFacing(map.facing));
     setExtra([]);
   }
+  // 敵が出たら、しばらく影のまま（正体に変わる一瞬）。途中から開いたとき（戦闘中に読み込んだ）は影にしない
+  const foeKey = foe?.sprite ?? null;
+  const [prevFoe, setPrevFoe] = useState(foeKey);
+  const [veiled, setVeiled] = useState(false);
+  if (prevFoe !== foeKey) {
+    setPrevFoe(foeKey);
+    setVeiled(!!foeKey && !prevFoe);
+  }
   const seen = useMemo(() => new Set([...map.seen, ...extra]), [map.seen, extra]);
   const heroSrc = `/stack/avatar/${avatarSprite}.vox`;
   const n = map.n;
 
+  const chestOpen = chest ? chest.stage === "open" : null;
   const layout = useMemo(() => {
-    const spots = foe ? battleSpots(n, at, dir) : null;
+    // 戦闘・宝箱は、主役を画面の左に、相手（敵・箱）を右に並べて寄る
+    const spots = foe || chestOpen !== null ? battleSpots(n, at, dir) : null;
     const here = cellToScene(n, at[0], at[1]);
     return {
       ...dungeonLayout({
@@ -103,15 +125,23 @@ export function DungeonStage(props: {
         hero: spots
           ? { ...spots.hero, src: heroSrc, palette: AVATAR_VOX_PALETTE }
           : { ...here, face, src: heroSrc, palette: AVATAR_VOX_PALETTE },
-        foe: foe && spots ? { src: enemyVoxSrc(foe.sprite), ...spots.foe } : undefined,
+        foe:
+          foe && spots
+            ? { src: enemyVoxSrc(foe.sprite), ...spots.foe, veil: veiled ? (foe.boss ? 1 : 0) : undefined }
+            : undefined,
+        chest: chestOpen !== null && spots ? { ...spots.foe, open: chestOpen } : undefined,
         focus: spots?.center,
         mark,
         dir,
-        hideAt: hideHere ? at : undefined,
+        hideAt: chestOpen !== null ? at : undefined,
       }),
       startDir: dir,
     };
-  }, [map, seen, at, face, foe, mark, dir, heroSrc, n, hideHere]);
+  }, [map, seen, at, face, foe, veiled, chestOpen, mark, dir, heroSrc, n]);
+  const layoutRef = useRef(layout);
+  useEffect(() => {
+    layoutRef.current = layout;
+  });
 
   // ---- 歩く（React を通さず、毎コマ主役を動かす） ----
   type Walk = {
@@ -202,6 +232,95 @@ export function DungeonStage(props: {
       if (w.i >= w.limit) finish(w);
     });
 
+  // ---- 跳ねる・ガタつく（物を並べ方の位置から少し浮かせる。React を通さない） ----
+  const fxRaf = useRef(new Map<string, number>());
+  useEffect(() => {
+    const m = fxRaf.current;
+    return () => m.forEach((r) => cancelAnimationFrame(r));
+  }, []);
+  const stopFx = (id: string) => {
+    cancelAnimationFrame(fxRaf.current.get(id) ?? 0);
+    fxRaf.current.delete(id);
+    stage.current?.place(id, null);
+  };
+  /** id の物を ms の間動かす。pose は経過 0〜1 → 浮かせる高さと横のずれ */
+  const animate = (id: string, ms: number, pose: (k: number) => { lift: number; dx?: number }) => {
+    cancelAnimationFrame(fxRaf.current.get(id) ?? 0);
+    if (reducedMotion()) return;
+    const t0 = performance.now();
+    const f = (now: number) => {
+      const it = layoutRef.current.items.find((i) => i.id === id);
+      const k = (now - t0) / ms;
+      if (!it || k >= 1 || (id === "hero" && walkRef.current)) {
+        fxRaf.current.delete(id);
+        if (id !== "hero" || !walkRef.current) stage.current?.place(id, null);
+        return;
+      }
+      const p = pose(k);
+      stage.current?.place(id, { x: it.x + (p.dx ?? 0), y: it.y, lift: p.lift });
+      fxRaf.current.set(id, requestAnimationFrame(f));
+    };
+    fxRaf.current.set(id, requestAnimationFrame(f));
+  };
+  const hop = (id: string, height: number, ms: number) => animate(id, ms, (k) => ({ lift: Math.sin(Math.PI * k) * height }));
+
+  // 影 → 正体: しばらくしたら影を消して敵を出し、ひと跳ねさせる
+  const { schedule } = useTimeout();
+  const unveil = useEffectEvent(() => {
+    setVeiled(false);
+    hop("foe", 7, 320);
+  });
+  useEffect(() => {
+    if (!veiled) return;
+    return schedule(() => unveil(), VEIL_MS);
+  }, [veiled, schedule]);
+
+  // 宝箱: 見つけたらガタつき、開いたら箱が弾んで主役が笑う
+  const rattle = useEffectEvent(() =>
+    animate("box0", 60_000, (k) => {
+      const t = Math.floor((k * 60_000) / 90) % 4;
+      return { lift: t === 1 ? 1 : 0, dx: [0, -1, 0, 1][t] };
+    }),
+  );
+  const stopRattle = useEffectEvent(() => stopFx("box0"));
+  const opened = useEffectEvent(() => {
+    hop("box1", 3, 240);
+    stage.current?.smile("hero");
+  });
+  useEffect(() => {
+    if (chestOpen === false) {
+      rattle();
+      return () => stopRattle();
+    }
+    if (chestOpen) opened();
+  }, [chestOpen]);
+
+  // 開封演出（光・中身・レア度）を箱の上に重ねる。箱の画面の位置は寄る間も動くので、出ている間は毎コマ読む
+  // 見つけた → 開いたの間も読み続ける（止めると暗幕が 1 コマ消えてちらつく）
+  const [anchor, setAnchor] = useState<{ x: number; y: number; w: number } | null>(null);
+  const boxId = useRef("box0");
+  useEffect(() => {
+    boxId.current = chestOpen ? "box1" : "box0";
+  });
+  const opening = chestOpen !== null;
+  useEffect(() => {
+    if (!opening) return;
+    let raf = 0;
+    const f = () => {
+      const p = stage.current?.screenOf(boxId.current);
+      if (p) {
+        const w = Math.round(Math.min(120, Math.max(48, p.h * 1.6)));
+        setAnchor((a) => (a && Math.abs(a.x - p.x) < 0.5 && Math.abs(a.y - p.y) < 0.5 && a.w === w ? a : { x: p.x, y: p.y, w }));
+      }
+      raf = requestAnimationFrame(f);
+    };
+    raf = requestAnimationFrame(f);
+    return () => {
+      cancelAnimationFrame(raf);
+      setAnchor(null);
+    };
+  }, [opening]);
+
   // ---- タップ・十字ボタン ----
   const stopAt = useMemo(
     () => new Set(map.objects.filter((o) => o.kind !== "OPENED").map((o) => cellKey(o.x, o.y))),
@@ -247,8 +366,9 @@ export function DungeonStage(props: {
       await stage.current?.fly({ ...p, z: FLOOR_H }, "in");
     },
     smile: () => stage.current?.smile("hero"),
+    jump: () => hop("hero", 10, 420),
     shake: () => {
-      if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
+      if (reducedMotion()) return;
       boxRef.current?.animate(
         [0, -4, 4, -3, 2, 0].map((x, i) => ({ transform: `translate(${x}px, ${i % 2 ? 1 : 0}px)` })),
         { duration: 320, easing: "linear" },
@@ -256,8 +376,8 @@ export function DungeonStage(props: {
     },
   }));
 
-  // 戦闘になったら、向かい合う所へ寄る。終わったら元の寄り方に戻す
-  const battling = !!foe;
+  // 戦闘・宝箱になったら、向かい合う所へ寄る。終わったら元の寄り方に戻す
+  const battling = !!foe || chestOpen !== null;
   const zoomBefore = useRef<number | null>(null);
   useEffect(() => {
     const c = stage.current;
@@ -279,6 +399,7 @@ export function DungeonStage(props: {
       cells: map.cells,
       objects: map.objects,
       walking: !!walkRef.current,
+      jump: () => hop("hero", 10, 420),
       screenOf: (x: number, y: number) => stage.current?.screenOf(`f${cellKey(x, y)}`) ?? null,
     };
   });
@@ -301,6 +422,7 @@ export function DungeonStage(props: {
         }}
       >
         <Automap map={map} seen={seen} at={at} dir={dir} />
+        {chest && anchor && <ChestReveal key={chest.stage} chest={chest} anchor={anchor} />}
         {children}
       </StageScene>
     </div>

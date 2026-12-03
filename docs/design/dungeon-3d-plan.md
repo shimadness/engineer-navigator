@@ -20,12 +20,12 @@
 | 1 | 絵の部品: StageScene の口（`item.hidden`・`item.stepping`・`layout.followZoom`・`layout.turnStep`・`layout.prewarm`・`onGroundTap`・`onTurn`・`control.place`・`control.zoom`）、`src/lib/dungeon/map3d.ts`（並べ方・形・道さがし・カットアウェイ・戦闘の立ち位置） | 済 |
 | 2 | サーバー: 見えるマス（`map.ts` の `visibleFrom`・`markSeen`）、数マスを 1 往復で歩く `act({ type: "path" })`（`src/lib/dungeon/walk.ts`。1 歩ずつ今の `doMove` を呼ぶだけ）。部屋は作らない（決定 3） | 済 |
 | 3 | 画面の差し替え: `src/app/dungeon/dungeon-stage.tsx`（タップ・十字ボタン・長押しで突き当たりまで・矢印キー・オートマップ・戦闘で寄る・階が変わったら丸く明ける）。スマホは正方形の舞台（戦闘中は 4:3） | 済 |
-| 4 | 演出（宝箱が開く・影が正体に変わる・罠で跳ねる・休憩で笑う） | 一部（階段の暗転・宝箱の開封演出は今のものを重ねる） |
+| 4 | 演出: 敵は踏んだ所に影のまま一瞬（0.5 秒）出てから正体に変わり、ひと跳ね。宝箱は主役の横に出てガタつき → 開いた箱に替わって弾み、主役が笑う。光・中身・レア度は `chest-reveal.tsx` を箱の上に重ねる（`anchor`。ドット宝箱は描かない）。罠（見えていなかった出来事）を踏むと主役が跳ねる（`map3d.ts` の `steppedOnHidden`）。ダメージで揺れる・休憩で笑う・階段で暗転 → 丸く明ける。跳ねる・ガタつくは `control.place` の `lift`（影は床に残す）。動きを減らす設定では跳ねない | 済 |
 | 5 | 素材（たいまつ・壺・階ごとの色。ボス・ミミックは後回し） | 未 |
 | 6 | 仕上げ（実機での重さ・SNS の撮影シーン・一人称の撤去） | 一部（E2E とツアーは見下ろしに置き換え済み） |
 
 - 重さの注意点 2 つは段階 1・3 で直した: 歩く間は `control.place` で主役を動かし React を通さない（並べ方を作るのはマスに着いたときだけ）。回して見える向きの床・壁の絵は、開いたあと手の空いた時に先に焼く（`layout.prewarm`）。
-- 撮影・計測: `scripts/dungeon-3d-capture.ts`（`shots` / `perf`。別 DB の dev サーバーに向ける）。
+- 撮影・計測: `scripts/dungeon-3d-capture.ts`（`shots` / `perf` / `descend` / `fx`。別 DB の dev サーバーに向ける）。`fx` は宝箱・影へ歩いて着いた前後を連写する（`FX=TREASURE,ENCOUNTER,TRAP`）。
 - 以下は 12/2 の試作のときの記録（試作の画面 `/dungeon/proto3d` は試作ブランチだけ）。
 
 ## 結論（おすすめ）

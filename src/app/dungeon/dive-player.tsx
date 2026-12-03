@@ -21,7 +21,7 @@ import type { Choice } from "@/lib/dungeon/session";
 import type { Facing } from "@/lib/dungeon/map";
 import { FirstPersonView } from "./first-person-view";
 import { DungeonStage, type DungeonStageHandle } from "./dungeon-stage";
-import { pathDirs } from "@/lib/dungeon/map3d";
+import { pathDirs, steppedOnHidden } from "@/lib/dungeon/map3d";
 import { ChestReveal } from "./chest-reveal";
 import { useDungeonBgm, DungeonBgmToggle } from "./bgm";
 
@@ -234,9 +234,12 @@ export function DivePlayer(props: {
     }
     setView(v);
     setLeaveConfirm(false);
-    // 見下ろし: 主役がダメージを受けたら舞台を揺らす。宝箱・休憩で回復したら笑う
+    // 見下ろし: 罠（見えていなかった出来事）を踏んだら跳ねる。ダメージを受けたら舞台を揺らす。休憩で回復したら笑う
+    // （宝箱は舞台が箱を開けたときに笑わせる）
+    if (steppedOnHidden(prev?.map, v.map, v.phase)) stageRef.current?.jump();
     if (v.logs.some((l) => l.target === "hero" && (l.damage ?? 0) > 0 && l.fx !== "heal")) stageRef.current?.shake();
-    else if (v.phase === "EVENT" && v.logs.some((l) => l.fx === "heal" || l.chest)) stageRef.current?.smile();
+    else if (v.phase === "EVENT" && v.logs.some((l) => l.fx === "heal") && !v.logs.some((l) => l.chest))
+      stageRef.current?.smile();
     if (v.map) setFacing(v.map.facing);
     if (v.phase === "EXPLORE") {
       // 歩いている間は文字送りで止めない。一言があれば即時に出し、無ければ前の表示を残す
@@ -585,8 +588,8 @@ export function DivePlayer(props: {
           map={v.map}
           floorKey={`${v.runId}:${v.floor}`}
           avatarSprite={props.avatarSprite}
-          foe={v.phase === "BATTLE" && v.foe ? { sprite: v.foe.sprite } : null}
-          hideHere={!!chest}
+          foe={v.phase === "BATTLE" && v.foe ? { sprite: v.foe.sprite, boss: v.foe.boss } : null}
+          chest={chest}
           canMove={exploring}
           onWalk={walk}
           onBump={() => buzz(40)}
@@ -594,7 +597,6 @@ export function DivePlayer(props: {
             v.phase === "BATTLE" ? "aspect-[4/3]" : "aspect-square"
           }`}
         >
-          {chest && <ChestReveal key={chest.stage} chest={chest} />}
           {v.foe && <FoeBar foe={v.foe} />}
         </DungeonStage>
       ) : v.map ? (

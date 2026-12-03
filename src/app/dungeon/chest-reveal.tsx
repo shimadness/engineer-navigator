@@ -8,6 +8,8 @@
 //  open : フタが跳ね上がり、レア度の色の光が漏れ、ガジェットが弧を描いて飛び出す →
 //         レア度バッジが「ドン」と押され、flavor が1行出る。空っぽ（ミミック）なら「304」が浮いて消える
 // 動きは全部 CSS（globals.css の .cr-*）。reduced-motion では最終状態だけを出す。
+// 見下ろし 3D では箱は舞台に出ている（揺れる・開くも舞台がやる）。anchor（箱の足元の画面の位置と幅）を渡すと
+// ドット宝箱は描かず、光・中身・レア度だけをその箱の上に重ねる。
 
 import type { BattleLog } from "@/lib/dungeon/battle";
 
@@ -51,8 +53,8 @@ function ChestSprite(props: { open: boolean }) {
   );
 }
 
-export function ChestReveal(props: { chest: Chest }) {
-  const { chest } = props;
+export function ChestReveal(props: { chest: Chest; anchor?: { x: number; y: number; w: number } }) {
+  const { chest, anchor } = props;
   const g = chest.stage === "open" ? chest.gadget : undefined;
   const glow = g ? RARITY_GLOW[g.rarity] : "#9fb0d0";
   const high = !!g && HIGH.includes(g.rarity);
@@ -60,14 +62,28 @@ export function ChestReveal(props: { chest: Chest }) {
   return (
     <div
       className={`cr-root ${chest.stage === "open" ? "cr-open" : "cr-found"} ${high ? "cr-high" : ""}`}
-      style={{ ["--cr-glow" as string]: glow }}
+      style={{
+        ["--cr-glow" as string]: glow,
+        ...(anchor && {
+          background: `radial-gradient(ellipse at ${anchor.x}px ${anchor.y}px, rgba(6, 10, 28, 0.05), rgba(6, 10, 28, 0.55))`,
+        }),
+      }}
       aria-hidden
     >
       {/* 光（フタが開いてから） */}
-      {chest.stage === "open" && g && <div className="cr-beam" />}
+      {chest.stage === "open" && g && (
+        <div
+          className="cr-beam"
+          // 光は箱の口から上へ（ふだんは演出の枠の下の方から）
+          style={anchor && { left: anchor.x, bottom: "auto", top: 0, height: anchor.y - anchor.w * 0.45, width: anchor.w * 1.5 }}
+        />
+      )}
       {chest.stage === "open" && high && <div className="cr-flash" />}
 
-      <div className="cr-stage">
+      <div
+        className="cr-stage"
+        style={anchor && { position: "absolute", left: anchor.x, top: anchor.y, width: anchor.w, transform: "translate(-50%, -100%)" }}
+      >
         {/* 飛び出すガジェット */}
         {g && (
           <div className="cr-item">
@@ -78,9 +94,14 @@ export function ChestReveal(props: { chest: Chest }) {
         {/* 空っぽ: 304 が浮いて消える */}
         {chest.stage === "open" && !g && <div className="cr-304 font-pixel">304</div>}
 
-        <div className={chest.stage === "found" ? "cr-chest cr-rattle" : "cr-chest"}>
-          <ChestSprite open={chest.stage === "open"} />
-        </div>
+        {anchor ? (
+          // 箱は舞台にある。光・中身の位置（.cr-stage に対する %）を合わせるため、ドット宝箱と同じ縦横比の空きだけ置く
+          <div style={{ aspectRatio: "32 / 24" }} />
+        ) : (
+          <div className={chest.stage === "found" ? "cr-chest cr-rattle" : "cr-chest"}>
+            <ChestSprite open={chest.stage === "open"} />
+          </div>
+        )}
 
         {g && (
           <span className="cr-badge font-pixel" style={{ color: glow, borderColor: glow }}>

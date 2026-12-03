@@ -12,6 +12,7 @@ import {
   pathDirs,
   sceneToCell,
   screenToFacing,
+  steppedOnHidden,
 } from "./map3d";
 import { project } from "@/lib/stack/scene";
 
@@ -170,6 +171,24 @@ describe("dungeonLayout", () => {
       if (!w.hidden || !low.hidden) expect(!!w.hidden).not.toBe(!!low.hidden);
     }
   });
+  it("開ける宝箱・正体を隠した影は、いつも置いて出し消しする（顔ぶれは変わらない）", () => {
+    const ids = (l: typeof L) => l.items.filter((i) => /^(box|veil)\d$/.test(i.id));
+    expect(ids(L).map((i) => i.id)).toEqual(["box0", "box1", "veil0", "veil1"]);
+    expect(ids(L).every((i) => i.hidden)).toBe(true);
+    const spot = { x: 30, y: 6, face: 2 };
+    const shown = (l: typeof L) => ids(l).filter((i) => !i.hidden).map((i) => i.id);
+    expect(shown(dungeonLayout({ ...scene, chest: { ...spot, open: false } }))).toEqual(["box0"]);
+    const opened = dungeonLayout({ ...scene, chest: { ...spot, open: true } });
+    expect(shown(opened)).toEqual(["box1"]);
+    expect(opened.items.find((i) => i.id === "box1")).toMatchObject({ x: 30, y: 6 });
+    const foe = { src: "/dungeon/vox/x.vox", ...spot };
+    const veiled = dungeonLayout({ ...scene, foe: { ...foe, veil: 1 } });
+    expect(shown(veiled)).toEqual(["veil1"]);
+    expect(veiled.items.find((i) => i.id === "foe")!.hidden).toBe(true);
+    const unveiled = dungeonLayout({ ...scene, foe });
+    expect(shown(unveiled)).toEqual([]);
+    expect(unveiled.items.find((i) => i.id === "foe")!.hidden).toBeFalsy();
+  });
   it("戦闘中は出会ったマスのまん中を見る", () => {
     const b = dungeonLayout({ ...scene, focus: { x: 10, y: 20 }, foe: { src: "/dungeon/vox/x.vox", x: 0, y: 0, face: 0 } });
     expect(b.follow).toBe("focus");
@@ -201,5 +220,18 @@ describe("genDungeonVox", () => {
   });
   it("ほかの場面の src は起こさない", () => {
     expect(genDungeonVox("gen:floor:wood:10x10")).toBeNull();
+  });
+});
+
+describe("steppedOnHidden", () => {
+  const prev = { x: 1, y: 1, objects: [{ x: 3, y: 1 }] };
+  it("見えていない所で出来事が起きたら罠", () => {
+    expect(steppedOnHidden(prev, { x: 2, y: 1 }, "EVENT")).toBe(true);
+  });
+  it("見えている宝箱・休憩所や、出来事が起きないときは違う", () => {
+    expect(steppedOnHidden(prev, { x: 3, y: 1 }, "EVENT")).toBe(false);
+    expect(steppedOnHidden(prev, { x: 2, y: 1 }, "EXPLORE")).toBe(false);
+    expect(steppedOnHidden(prev, { x: 1, y: 1 }, "EVENT")).toBe(false);
+    expect(steppedOnHidden(null, { x: 2, y: 1 }, "EVENT")).toBe(false);
   });
 });

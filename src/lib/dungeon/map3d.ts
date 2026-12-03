@@ -160,6 +160,19 @@ export function battleSpots(n: number, cell: [number, number], dir: number, dirs
   };
 }
 
+/**
+ * 見えていなかった出来事（罠）を踏んだか。歩いて別のマスに移り、出来事が起きたのに、そのマスに見えている物が無かった
+ */
+export function steppedOnHidden(
+  prev: { x: number; y: number; objects: { x: number; y: number }[] } | null | undefined,
+  next: { x: number; y: number } | null | undefined,
+  phase: string,
+) {
+  if (!prev || !next || phase !== "EVENT") return false;
+  if (prev.x === next.x && prev.y === next.y) return false;
+  return !prev.objects.some((o) => o.x === next.x && o.y === next.y);
+}
+
 // ---------------------------------------------------------------------------
 // 並べ方
 // ---------------------------------------------------------------------------
@@ -170,8 +183,13 @@ export type DungeonScene = {
   seen: Set<string>;
   /** 主役（並べ方での場所。歩いている間は StageControl.place で動かす） */
   hero: { x: number; y: number; face: number; src: string; palette?: Record<number, string> };
-  /** 戦闘中の敵（踏んだ所に正体を出す）。x・y・face は battleSpots で決める */
-  foe?: { src: string; x: number; y: number; face: number };
+  /**
+   * 戦闘中の敵（踏んだ所に正体を出す）。x・y・face は battleSpots で決める。
+   * veil を渡すと、敵の代わりにその影（0 = ふつう、1 = ボス）を出す（正体に変わる前の一瞬。敵の絵はその間に読む）
+   */
+  foe?: { src: string; x: number; y: number; face: number; veil?: 0 | 1 };
+  /** 宝箱を開けている間の箱（主役の横。x・y・face は battleSpots の foe の所） */
+  chest?: { x: number; y: number; face: number; open: boolean };
   /** カメラが見る点（戦闘中は出会ったマスのまん中）。省略時は主役を追う */
   focus?: { x: number; y: number };
   /** 行き先の印 */
@@ -239,8 +257,24 @@ export function dungeonLayout(s: DungeonScene): StageLayout {
     { id: "mark", src: "gen:dgn:mark", ...cellToScene(n, mk[0], mk[1]), layer: "floor", z: FLOOR_H - 1, hidden: !s.mark },
     { id: "focus", src: "gen:dgn:void", ...(s.focus ?? { x: s.hero.x, y: s.hero.y }), hidden: true },
   ];
+  // 演出の物（開ける宝箱・正体を隠した影）も顔ぶれを変えないよう、いつも置いて hidden で出し消しする
+  const spot = s.chest ?? s.foe ?? { x: 0, y: 0, face: 0 };
+  const at = { x: spot.x, y: spot.y, face: spot.face, z: FLOOR_H, shadow: 6 };
+  for (const open of [0, 1]) items.push({ id: `box${open}`, src: `gen:dgn:chest:${open}`, ...at, hidden: !s.chest || +s.chest.open !== open });
+  for (const boss of [0, 1])
+    items.push({ id: `veil${boss}`, src: `gen:dgn:shade:${boss}`, ...at, faceCamera: true, hidden: s.foe?.veil !== boss });
   if (s.foe)
-    items.push({ id: "foe", src: s.foe.src, x: s.foe.x, y: s.foe.y, face: s.foe.face, z: FLOOR_H, actor: true, shadow: 6 });
+    items.push({
+      id: "foe",
+      src: s.foe.src,
+      x: s.foe.x,
+      y: s.foe.y,
+      face: s.foe.face,
+      z: FLOOR_H,
+      actor: true,
+      shadow: 6,
+      hidden: s.foe.veil !== undefined,
+    });
   items.push({
     id: "hero",
     src: s.hero.src,
