@@ -25,6 +25,8 @@ async function open(browser: Browser, kind: Kind, video = false): Promise<{ ctx:
     ...(video ? { recordVideo: { dir: join(OUT, "_video"), size: VIEW[kind].viewport } } : {}),
   });
   await ctx.addCookies([{ name: "dev-user", value: "engineer@sysnavi.co.jp", url: BASE }]);
+  // tsx（esbuild）が page.evaluate に渡す関数の中に __name(...) を差し込むので、ページ側に何もしない __name を置く
+  await ctx.addInitScript("window.__name = (f) => f;");
   await ctx.addInitScript(() => {
     // TIPS のトースト（右下）が十字ボタンにかぶらないよう、きょうはもう出したことにする
     localStorage.setItem("en_tips", JSON.stringify({ day: new Date().toISOString().slice(0, 10), count: 99, seen: [] }));
@@ -99,8 +101,8 @@ async function startDive(page: Page) {
   await page.waitForTimeout(1200);
 }
 
-/** 見えている行き先の画面の位置（events = 出来事を先に／何も無い床だけ） */
-async function target(page: Page, mode: "events" | "floor") {
+/** 見えている行き先の画面の位置（events = 出来事を先に／floor = 何も無い床だけ／explore = 階段か、まだ見ていない所の手前） */
+async function target(page: Page, mode: "events" | "floor" | "explore") {
   return page.evaluate((mode) => {
     type G = {
       at: [number, number];
@@ -121,6 +123,31 @@ async function target(page: Page, mode: "events" | "floor") {
         py = cv.top + s.y;
       return px > cv.left + 12 && px < cv.right - 12 && py > cv.top + 60 && py < cv.bottom - 12 ? { x: px, y: py } : null;
     };
+    if (mode === "explore") {
+      const st = g.objects.find((o) => o.kind === "STAIRS" && seen.has(`${o.x},${o.y}`));
+      const sp = st && inView(st.x, st.y);
+      if (sp) return sp;
+      // まだ見ていないマスの隣の床（近い順）
+      let best: { x: number; y: number } | null = null,
+        near = Infinity;
+      g.cells.forEach((row, y) =>
+        [...row].forEach((c, x) => {
+          const k = `${x},${y}`;
+          if (c !== "." || !seen.has(k) || (x === g.at[0] && y === g.at[1])) return;
+          const frontier = [
+            [0, -1],
+            [1, 0],
+            [0, 1],
+            [-1, 0],
+          ].some(([dx, dy]) => g.cells[y + dy]?.[x + dx] === "." && !seen.has(`${x + dx},${y + dy}`));
+          if (!frontier) return;
+          const d = Math.abs(x - g.at[0]) + Math.abs(y - g.at[1]);
+          const p = d < near ? inView(x, y) : null;
+          if (p) [best, near] = [p, d];
+        }),
+      );
+      if (best) return best;
+    }
     if (mode === "events")
       for (const k of ev) {
         const [x, y] = k.split(",").map(Number);
@@ -260,12 +287,41 @@ async function perf(browser: Browser) {
   );
 }
 
+// ---------------------------------------------------------------------------
+// 降りる: 階段まで探して、降りる（階段へ寄りながら暗転 → 次の階が丸く明ける）
+// ---------------------------------------------------------------------------
+async function descend(browser: Browser, kind: Kind) {
+  const { ctx, page } = await open(browser, kind, true);
+  await startDive(page);
+  const down = page.getByRole("button", { name: /降りる/ });
+  for (let i = 0; i < 40 && !(await down.isVisible()); i++) {
+    const t = (await target(page, "explore")) ?? (await target(page, "floor"));
+    if (t) await tap(page, kind, t);
+    await page.waitForTimeout(1500);
+    if (await page.getByRole("button", { name: /パス/ }).isVisible()) {
+      await page.screenshot({ path: join(OUT, `dungeon-3d-${kind}-battle.png`) });
+    }
+    if (await down.isVisible()) break;
+    if (!(await toExplore(page))) break;
+  }
+  if (await down.isVisible()) {
+    await page.screenshot({ path: join(OUT, `dungeon-3d-${kind}-stairs.png`) });
+    await down.click();
+    await page.waitForTimeout(450);
+    await page.screenshot({ path: join(OUT, `dungeon-3d-${kind}-descend.png`) });
+    await page.waitForTimeout(2500);
+    await page.screenshot({ path: join(OUT, `dungeon-3d-${kind}-floor2.png`) });
+  }
+  await closeWithVideo(ctx, page, `dungeon-3d-${kind}-descend`);
+}
+
 async function main() {
   const what = process.argv[2] ?? "shots";
   const browser = await chromium.launch();
   try {
     if (what === "shots") for (const k of (process.env.KIND ?? "pc,sp").split(",") as Kind[]) await shots(browser, k);
     if (what === "perf") await perf(browser);
+    if (what === "descend") for (const k of (process.env.KIND ?? "pc").split(",") as Kind[]) await descend(browser, k);
   } finally {
     await browser.close();
   }

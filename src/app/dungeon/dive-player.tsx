@@ -203,6 +203,8 @@ export function DivePlayer(props: {
 }) {
   const fp = !!props.firstPerson;
   const [view, setView] = useState<DiveView | null>(props.initialView);
+  // 見下ろし 3D の舞台（歩かせる・笑わせる・揺らす）
+  const stageRef = useRef<DungeonStageHandle>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // 向きはクライアントが持つ（描画にしか効かない）。進む時に move に載せてサーバーへ
@@ -232,6 +234,9 @@ export function DivePlayer(props: {
     }
     setView(v);
     setLeaveConfirm(false);
+    // 見下ろし: 主役がダメージを受けたら舞台を揺らす。宝箱・休憩で回復したら笑う
+    if (v.logs.some((l) => l.target === "hero" && (l.damage ?? 0) > 0 && l.fx !== "heal")) stageRef.current?.shake();
+    else if (v.phase === "EVENT" && v.logs.some((l) => l.fx === "heal" || l.chest)) stageRef.current?.smile();
     if (v.map) setFacing(v.map.facing);
     if (v.phase === "EXPLORE") {
       // 歩いている間は文字送りで止めない。一言があれば即時に出し、無ければ前の表示を残す
@@ -318,7 +323,6 @@ export function DivePlayer(props: {
 
   // --- 見下ろし 3D: タップ・十字ボタンで歩く ---
   // サーバーの返事を待たずに歩き出し、返ってきた「歩いたマス」に合わせて止めてから状態を取り込む（1 往復）
-  const stageRef = useRef<DungeonStageHandle>(null);
   const walk = async (path: [number, number][]) => {
     if (busy || !view?.map || !path.length) return;
     const dirs = pathDirs([view.map.x, view.map.y], path);

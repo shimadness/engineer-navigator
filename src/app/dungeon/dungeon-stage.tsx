@@ -50,6 +50,8 @@ export type DungeonStageHandle = {
   leave: () => Promise<void>;
   /** 主役を笑わせて跳ねさせる */
   smile: () => void;
+  /** 舞台を小さく揺らす（主役がダメージを受けた。動きを減らす設定なら揺らさない） */
+  shake: () => void;
 };
 
 export function DungeonStage(props: {
@@ -72,6 +74,7 @@ export function DungeonStage(props: {
 }) {
   const { map, foe, floorKey, avatarSprite, hideHere, canMove, onWalk, onBump, className, children, ref } = props;
   const stage = useRef<StageControl>(null);
+  const boxRef = useRef<HTMLDivElement>(null);
   // サーバーの状態が変わったら（歩き終えて取り込んだ・階が変わった）、表示の位置をそこに合わせる
   const [synced, setSynced] = useState(map);
   const [at, setAt] = useState<Cell>([map.x, map.y]);
@@ -244,6 +247,13 @@ export function DungeonStage(props: {
       await stage.current?.fly({ ...p, z: FLOOR_H }, "in");
     },
     smile: () => stage.current?.smile("hero"),
+    shake: () => {
+      if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
+      boxRef.current?.animate(
+        [0, -4, 4, -3, 2, 0].map((x, i) => ({ transform: `translate(${x}px, ${i % 2 ? 1 : 0}px)` })),
+        { duration: 320, easing: "linear" },
+      );
+    },
   }));
 
   // 戦闘になったら、向かい合う所へ寄る。終わったら元の寄り方に戻す
@@ -275,7 +285,7 @@ export function DungeonStage(props: {
 
   const here = cellToScene(n, at[0], at[1]);
   return (
-    <div className={`relative ${className ?? ""}`}>
+    <div ref={boxRef} className={`relative ${className ?? ""}`}>
       <StageScene
         key={floorKey}
         ref={stage}
