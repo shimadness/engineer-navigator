@@ -7,22 +7,22 @@
 import { revalidatePath } from "next/cache";
 import { getCurrentUser } from "@/lib/auth";
 import { prisma } from "@/lib/db";
-import { expansionBlockReason, shopItemById, weeklyStock } from "@/lib/shop/content";
+import { canBuyOnDay, expansionBlockReason, shopItemById } from "@/lib/shop/content";
 import { defaultLivingPosition } from "@/lib/home/living";
 
 export type BuyResult = { ok: true; balance: number } | { ok: false; reason: string };
 
-export async function buyItem(itemId: string): Promise<BuyResult> {
+/** shownDay = 画面に出していた「きょうのたな」の日付（0時をまたいだ購入の猶予に使う） */
+export async function buyItem(itemId: string, shownDay?: string): Promise<BuyResult> {
   const user = await getCurrentUser();
   if (user.role === "GUEST") throw new Error("ゲストは おかいもの できません");
 
   const item = shopItemById(itemId);
   if (!item) throw new Error("そのしょうひんは ありません");
 
-  // 週替わり入荷のチェック（rotatingシリーズは今週の入荷分だけ買える）
-  const todayISO = new Date().toISOString().slice(0, 10);
-  if (!weeklyStock(todayISO).has(itemId)) {
-    return { ok: false, reason: "いまは入荷していません。来週をおたのしみに" };
+  // 日替わりのたなのチェック（rotatingシリーズは日本時間のきょうのたなに出ている分だけ買える）
+  if (!canBuyOnDay(itemId, shownDay)) {
+    return { ok: false, reason: "きょうのたなには ありません" };
   }
 
   const already = await prisma.purchase.findUnique({

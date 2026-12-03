@@ -4,7 +4,8 @@
 // 松版（Issue: おかいもの改修）:
 //  - シリーズ制コレクション（既存12種を2シリーズに分類 + 新シリーズ3つ）
 //  - 家具はLIVING.savに自由配置（zone/size/petSpot が配置と ペットのふるまい を決める）
-//  - 新シリーズは週替わり入荷（rotating）。定番2シリーズは常時在庫
+//  - 新シリーズは日替わりの「きょうのたな」に5品ずつ並ぶ（rotating）。定番2シリーズは常時在庫
+//  - 4日に1度くらい、たなの1枠に レア（まぼろしのいっぴん）がまじる
 //  - シリーズコンプで きせかえ（壁紙/床）が解放される（scene.ts 側の unlockSeries）
 
 export type FurnZone = "wall" | "shelf" | "floor";
@@ -21,8 +22,10 @@ export type ShopSeries = {
   id: string;
   name: string;
   desc: string;
-  /** true = 週替わり入荷の対象（未所持でも今週の入荷分しか買えない） */
+  /** true = 日替わりのたなに並ぶ（その日のたなに出ている分しか買えない） */
   rotating: boolean;
+  /** true = レア。数日に1度だけ、たなの1枠にまじる */
+  rare?: true;
   /** true = リビング拡張キットのシリーズ。家具コレクション（roomTier・n/total）に数えない */
   expansion?: true;
 };
@@ -76,6 +79,13 @@ export const SHOP_SERIES: ShopSeries[] = [
     name: "みどりのオアシス",
     desc: "画面疲れの目に、みどりの休憩を",
     rotating: true,
+  },
+  {
+    id: "maboroshi",
+    name: "まぼろしのいっぴん",
+    desc: "めったに入荷しない、ふしぎな品々",
+    rotating: true,
+    rare: true,
   },
   {
     id: "kakuchou",
@@ -380,7 +390,7 @@ export const SHOP_ITEMS: ShopItem[] = [
     ],
   },
   // =========================================================================
-  // なつかしゲーム部屋（週替わり）
+  // なつかしゲーム部屋（日替わり）
   // =========================================================================
   {
     id: "arcade",
@@ -500,8 +510,55 @@ export const SHOP_ITEMS: ShopItem[] = [
       "............",
     ],
   },
+  {
+    id: "pinball",
+    name: "ピンボールだい",
+    desc: "傾けすぎると TILT。仕様変更と同じ",
+    price: 2400,
+    series: "retro",
+    zone: "floor",
+    size: 11,
+    petSpot: { kind: "watch", line: "ピンボールの玉を 目で おいかけている" },
+    sprite: [
+      "..kkkkkkkk..",
+      "..kyrryyrk..",
+      "..kkkkkkkk..",
+      ".kkkkkkkkkk.",
+      ".kbbybbrbbk.",
+      ".kbbbobbbbk.",
+      ".kbrbbbbybk.",
+      ".kbbwbbwbbk.",
+      ".kkkkkkkkkk.",
+      "..k......k..",
+      "..k......k..",
+      "............",
+    ],
+  },
+  {
+    id: "neonsign",
+    name: "ネオンかんばん",
+    desc: "閉店後も ひとりで光りつづける",
+    price: 1000,
+    series: "retro",
+    zone: "wall",
+    size: 8,
+    sprite: [
+      "............",
+      "kkkkkkkkkkkk",
+      "kkppkkkkppkk",
+      "kpkkpkkpkkpk",
+      "kpkkkppkkkpk",
+      "kkpkkkkkkpkk",
+      "kkkpkkkkpkkk",
+      "kkkkpkkpkkkk",
+      "kkkkkppkkkkk",
+      "kkkkkkkkkkkk",
+      "....k..k....",
+      "............",
+    ],
+  },
   // =========================================================================
-  // わしつのやすらぎ（週替わり）
+  // わしつのやすらぎ（日替わり）
   // =========================================================================
   {
     id: "kotatsu",
@@ -624,8 +681,55 @@ export const SHOP_ITEMS: ShopItem[] = [
       "............",
     ],
   },
+  {
+    id: "andon",
+    name: "あんどん",
+    desc: "和紙ごしの灯りで、通知のことは忘れる",
+    price: 900,
+    series: "washitsu",
+    zone: "floor",
+    size: 6,
+    sprite: [
+      "............",
+      "....kkkk....",
+      "...keeeek...",
+      "...keyyek...",
+      "...keyyek...",
+      "...keyyek...",
+      "...keyyek...",
+      "...keeeek...",
+      "...kkkkkk...",
+      "...d....d...",
+      "...d....d...",
+      "............",
+    ],
+  },
+  {
+    id: "furin",
+    name: "ふうりん",
+    desc: "チリンと鳴ると、設定温度をひとつ上げたくなる",
+    price: 600,
+    series: "washitsu",
+    zone: "wall",
+    size: 5,
+    petSpot: { kind: "watch", line: "ふうりんが鳴るたびに 見上げている" },
+    sprite: [
+      ".....k......",
+      ".....k......",
+      "....kkk.....",
+      "...ksssk....",
+      "..ksbsssk...",
+      "..kssssbk...",
+      "..kkkkkkk...",
+      ".....k......",
+      ".....k......",
+      "....eee.....",
+      "....ere.....",
+      "....eee.....",
+    ],
+  },
   // =========================================================================
-  // みどりのオアシス（週替わり）
+  // みどりのオアシス（日替わり）
   // =========================================================================
   {
     id: "hammock",
@@ -746,6 +850,150 @@ export const SHOP_ITEMS: ShopItem[] = [
       "............",
     ],
   },
+  {
+    id: "cactus",
+    name: "サボテン",
+    desc: "水やりを忘れても ゆるしてくれる、ゆいいつの同僚",
+    price: 500,
+    series: "midori",
+    zone: "shelf",
+    size: 5,
+    sprite: [
+      "............",
+      ".....gg.....",
+      "....gggg....",
+      ".g..gtgg....",
+      ".gg.gggg.g..",
+      "..gggggg.g..",
+      "....gggggg..",
+      "....gggg....",
+      "...kkkkkk...",
+      "...knnnnk...",
+      "....knnk....",
+      "............",
+    ],
+  },
+  {
+    id: "pothos",
+    name: "つるしたポトス",
+    desc: "のびたツルの長さで、在宅の日数がわかる",
+    price: 800,
+    series: "midori",
+    zone: "wall",
+    size: 7,
+    sprite: [
+      ".....k......",
+      "....k.k.....",
+      "...k...k....",
+      "..kkkkkkk...",
+      "..knnnnnk...",
+      "..gggggggg..",
+      ".gg.gg.g.gg.",
+      ".g..g..g..g.",
+      ".g..g.....g.",
+      "....g.....g.",
+      "....g.......",
+      "............",
+    ],
+  },
+  // =========================================================================
+  // まぼろしのいっぴん（レア。数日に1度、たなの1枠にまじる）
+  // =========================================================================
+  {
+    id: "goldkeyboard",
+    name: "きんのキーボード",
+    desc: "打鍵音まで金色。コミットが輝いて見える",
+    price: 3600,
+    series: "maboroshi",
+    zone: "shelf",
+    size: 8,
+    sprite: [
+      "............",
+      "............",
+      "............",
+      "............",
+      "kkkkkkkkkkkk",
+      "kyyyyyyyyyyk",
+      "kywywywywyyk",
+      "kyywywywywyk",
+      "kywyyyyyywyk",
+      "kyyyyyyyyyyk",
+      "kkkkkkkkkkkk",
+      "............",
+    ],
+  },
+  {
+    id: "manekineko",
+    name: "きんのまねきねこ",
+    desc: "案件と おやつを まねきよせる",
+    price: 3000,
+    series: "maboroshi",
+    zone: "shelf",
+    size: 6,
+    petSpot: { kind: "watch", line: "まねきねこと にらめっこ中" },
+    sprite: [
+      "..k.....k...",
+      "..kk...kk.k.",
+      "..kyyyyyk.yk",
+      "..kykykyk.yk",
+      "..kyyryyk.yk",
+      "..kyyyyyyyyk",
+      "..kyyoyyykk.",
+      "..kyyyyyyk..",
+      "..kyyyyyyk..",
+      "..kkkkkkkk..",
+      "............",
+      "............",
+    ],
+  },
+  {
+    id: "serverrack",
+    name: "でんせつのサーバーラック",
+    desc: "稼働率100%。だれも止めかたを知らない",
+    price: 4200,
+    series: "maboroshi",
+    zone: "floor",
+    size: 9,
+    petSpot: { kind: "front", line: "サーバーの排熱で ぬくぬく中" },
+    sprite: [
+      "..kkkkkkkk..",
+      "..kmmmmmmk..",
+      "..kmkkkgmk..",
+      "..kmmmmmmk..",
+      "..kmkkkomk..",
+      "..kmmmmmmk..",
+      "..kmkkkgmk..",
+      "..kmmmmmmk..",
+      "..kmkkkbmk..",
+      "..kmmmmmmk..",
+      "..kkkkkkkk..",
+      "..k......k..",
+    ],
+  },
+  {
+    id: "planetarium",
+    name: "ほしぞらプラネタリウム",
+    desc: "ひと晩だけ、天井が満天の星になる",
+    price: 3200,
+    series: "maboroshi",
+    zone: "shelf",
+    size: 7,
+    petSpot: { kind: "watch", line: "天井の星を かぞえている" },
+    sprite: [
+      "..y......y..",
+      "y....y......",
+      "...kkkkkk.y.",
+      "..kbbybbbk..",
+      ".kbybbbbybk.",
+      ".kbbbbybbbk.",
+      ".kkkkkkkkkk.",
+      "....kmmk....",
+      "....kmmk....",
+      "..kkkkkkkk..",
+      "..kmmmmmmk..",
+      "..kkkkkkkk..",
+    ],
+  },
   // =========================================================================
   // リビングかくちょう（定番・家具ではない）
   // =========================================================================
@@ -853,36 +1101,127 @@ export const collectionSeries = (): ShopSeries[] =>
   SHOP_SERIES.filter((s) => !s.expansion);
 
 // ---------------------------------------------------------------------------
-// 週替わり入荷（乱数不使用・決定的。げんば/デスク来訪と同じハッシュ方針）
+// 日替わりの「きょうのたな」（乱数不使用・決定的。同じ日は誰が見ても同じ並び）
+//  - 日付は日本時間。rotating シリーズから毎日 SHELF_SIZE 品（1シリーズ最大2品）
+//  - レア: RARE_CYCLE_DAYS 日ごとの区切りに1日だけ、たなの1枠がレア品になる。
+//    区切りのどの日かはハッシュで決め、区切りの最後の日は使わない（2日連続のレアを避ける）。
+//    レア品は区切りの順に巡回し、レアの数だけ区切りを進むと全品が1度ずつ出る
+//  - たなは「枠」の配列で返す（将来、名前の無い空白の枠などを足せるように）
 // ---------------------------------------------------------------------------
 
+/** 32bit のハッシュ（FNV-1a + 仕上げの攪拌）。並べ替えのキーに使う */
 function hashStr(s: string): number {
-  let h = 0;
-  for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) >>> 0;
-  return h;
+  let h = 0x811c9dc5;
+  for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 0x01000193);
+  h ^= h >>> 16;
+  h = Math.imul(h, 0x85ebca6b);
+  h ^= h >>> 13;
+  h = Math.imul(h, 0xc2b2ae35);
+  h ^= h >>> 16;
+  return h >>> 0;
 }
 
-/** 月曜はじまりの週番号（エポック起点）。dateISO="YYYY-MM-DD" */
-export function weekKey(dateISO: string): number {
-  const [y, m, d] = dateISO.split("-").map(Number);
-  const days = Math.floor(Date.UTC(y, m - 1, d) / 86400000);
-  return Math.floor((days + 3) / 7); // 1970-01-01(木) を +3 して月曜区切りに
+/** たなに並ぶ枠の数 */
+export const SHELF_SIZE = 5;
+/** 1シリーズから同じ日に並ぶ最大数（顔ぶれを散らす） */
+const SHELF_PER_SERIES = 2;
+/** レアはこの日数に1度 */
+export const RARE_CYCLE_DAYS = 4;
+/** 日付が変わってから、前の日のたなで買える猶予（開いたまま日付をまたいだ購入を救う） */
+export const SHELF_GRACE_MINUTES = 10;
+
+const JST_OFFSET_MS = 9 * 3600_000;
+
+/** 日本時間の日付（"YYYY-MM-DD"）。たなの日付はこれで決める */
+export function shopDayKey(now: Date = new Date()): string {
+  return new Date(now.getTime() + JST_OFFSET_MS).toISOString().slice(0, 10);
 }
 
-/** 今週入荷している週替わり商品の数 */
-export const WEEKLY_STOCK_COUNT = 5;
+/** "YYYY-MM-DD" → 通し日数（1970-01-01 = 0） */
+export function dayNumber(dayISO: string): number {
+  const [y, m, d] = dayISO.split("-").map(Number);
+  return Math.floor(Date.UTC(y, m - 1, d) / 86400_000);
+}
 
-/** きょう買える商品IDの集合。定番シリーズは常時、rotating はハッシュ順の上位5種。 */
-export function weeklyStock(dateISO: string): Set<string> {
-  const wk = weekKey(dateISO);
-  const rotating = SHOP_ITEMS.filter(
-    (i) => seriesById(i.series)?.rotating
-  ).sort(
-    (a, b) => hashStr(`${wk}:${a.id}`) - hashStr(`${wk}:${b.id}`)
+/** 通し日数 → "YYYY-MM-DD" */
+const dayISOOf = (n: number) => new Date(n * 86400_000).toISOString().slice(0, 10);
+
+/** "YYYY-MM-DD" の n 日後（負なら前） */
+export const shiftDay = (dayISO: string, n: number) => dayISOOf(dayNumber(dayISO) + n);
+
+export type ShelfSlot =
+  | { kind: "item"; id: string }
+  | { kind: "rare"; id: string };
+
+const isRareSeries = (seriesId: string) => !!seriesById(seriesId)?.rare;
+
+/** 日替わりで並ぶふつうの品（rotating かつ レアでない） */
+const shelfPool = () =>
+  SHOP_ITEMS.filter((i) => seriesById(i.series)?.rotating && !isRareSeries(i.series));
+
+/** レア品 */
+export const rareItems = () => SHOP_ITEMS.filter((i) => isRareSeries(i.series));
+
+/** 区切り（RARE_CYCLE_DAYS 日）のうち、レアが出る日の位置（0〜RARE_CYCLE_DAYS-2） */
+const rareOffset = (block: number) => hashStr(`rare-day:${block}`) % (RARE_CYCLE_DAYS - 1);
+
+/** その区切りのレア品。巡ごとに順番を混ぜ、巡の境目で同じ品が続かないようにする */
+function rareItemOfBlock(block: number): string {
+  const ids = rareItems().map((i) => i.id);
+  const order = (round: number) =>
+    [...ids].sort((a, b) => hashStr(`rare:${round}:${a}`) - hashStr(`rare:${round}:${b}`));
+  const round = Math.floor(block / ids.length);
+  const cur = order(round);
+  if (ids.length > 1 && cur[0] === order(round - 1)[ids.length - 1]) cur.push(cur.shift()!);
+  return cur[block - round * ids.length];
+}
+
+/** その日にレアが出るなら、その品のID（出ない日は null） */
+export function rareOfDay(dayISO: string): string | null {
+  if (rareItems().length === 0) return null;
+  const n = dayNumber(dayISO);
+  const block = Math.floor(n / RARE_CYCLE_DAYS);
+  return n - block * RARE_CYCLE_DAYS === rareOffset(block) ? rareItemOfBlock(block) : null;
+}
+
+/** その日の「きょうのたな」（SHELF_SIZE 枠。レアの日は1枠がレア） */
+export function dailyShelf(dayISO: string): ShelfSlot[] {
+  const rare = rareOfDay(dayISO);
+  const want = SHELF_SIZE - (rare ? 1 : 0);
+  const sorted = [...shelfPool()].sort(
+    (a, b) => hashStr(`${dayISO}:${a.id}`) - hashStr(`${dayISO}:${b.id}`)
   );
+  const perSeries = new Map<string, number>();
+  const slots: ShelfSlot[] = [];
+  for (const item of sorted) {
+    if (slots.length >= want) break;
+    const n = perSeries.get(item.series) ?? 0;
+    if (n >= SHELF_PER_SERIES) continue;
+    perSeries.set(item.series, n + 1);
+    slots.push({ kind: "item", id: item.id });
+  }
+  if (rare) slots.splice(hashStr(`rare-pos:${dayISO}`) % SHELF_SIZE, 0, { kind: "rare", id: rare });
+  return slots;
+}
+
+/** その日に買える商品IDの集合。定番シリーズは常時、rotating はその日のたなの分だけ */
+export function dailyStock(dayISO: string): Set<string> {
   const ids = new Set(
     SHOP_ITEMS.filter((i) => !seriesById(i.series)?.rotating).map((i) => i.id)
   );
-  for (const i of rotating.slice(0, WEEKLY_STOCK_COUNT)) ids.add(i.id);
+  for (const slot of dailyShelf(dayISO)) ids.add(slot.id);
   return ids;
+}
+
+/**
+ * 購入できるか（サーバー側の在庫チェック）。基本は「いまの日本時間の日付のたな」。
+ * shownDay（画面に出していたたなの日付）が前の日で、日付が変わって SHELF_GRACE_MINUTES 以内なら、
+ * 前の日のたなの品も買える（開いたまま 0 時をまたいだ人を救う。それより前の日付は受けない）
+ */
+export function canBuyOnDay(itemId: string, shownDay: string | undefined, now: Date = new Date()): boolean {
+  const today = shopDayKey(now);
+  if (dailyStock(today).has(itemId)) return true;
+  if (shownDay !== shiftDay(today, -1)) return false;
+  const msIntoDay = (now.getTime() + JST_OFFSET_MS) % 86400_000;
+  return msIntoDay < SHELF_GRACE_MINUTES * 60_000 && dailyStock(shownDay).has(itemId);
 }

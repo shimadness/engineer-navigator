@@ -203,11 +203,11 @@ const SCENES: Record<SnsSceneId, Scene> = {
   },
 
   shop: {
-    captions: () => ["おかいもの。", "ENで家具をそろえる。", "今週の入荷。"],
+    captions: () => ["おかいもの。", "ENで家具をそろえる。", "きょうのたな。"],
     run: async ({ page }) => {
       await open(page, "/shop");
       await expect(page.getByRole("heading", { name: /SHOP/ })).toBeVisible();
-      // 先頭（所持ENと最初の棚）を撮る。中身は週替わり入荷・買った家具・所持ENで日によって変わる
+      // 先頭（所持ENと最初の棚）を撮る。中身は日替わりのたな・買った家具・所持ENで日によって変わる
       await settle(page, 1500);
     },
   },

@@ -750,6 +750,77 @@ body::before {
   /* ---------- おさんぽ（WALK.sav） ----------
      世界も天気も全部canvasタイルエンジン（walk-canvas.tsx / lib/walk/world.ts）。
      CSS側の演出は無し。 */
+
+  /* ---------- おかいもの: きょうのたな ----------
+     レア品の枠は 説明文なしで分かるように「金の縁・光が走る・きらめき」で見せる */
+  .shop-plank {
+    border-bottom: 5px solid #b08050 !important;
+    box-shadow: 0 3px 0 0 var(--ink);
+  }
+  .shop-rare {
+    position: relative;
+    overflow: hidden;
+    border-color: #e8a013 !important;
+    background: linear-gradient(160deg, #fffbe0, #ffe691 55%, #ffd166) !important;
+    color: #3a2a00;
+    box-shadow:
+      0 0 0 2px #fff3b0,
+      0 0 16px 3px rgb(232 160 19 / 0.6),
+      0 3px 0 0 var(--ink);
+  }
+  .shop-rare-sprite {
+    filter: drop-shadow(0 0 2px #fff) drop-shadow(0 0 6px #e8a013);
+  }
+  .shop-rare::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    background: linear-gradient(115deg, transparent 35%, rgb(255 255 255 / 0.85) 50%, transparent 65%);
+    transform: translateX(-120%);
+  }
+  .shop-twinkle {
+    position: absolute;
+    color: #e8a013;
+    font-size: 11px;
+    line-height: 1;
+    pointer-events: none;
+    text-shadow: 0 0 4px #fff;
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    .shop-rare::after {
+      animation: shop-rare-shine 2.8s ease-in-out infinite;
+    }
+    .shop-twinkle {
+      animation: shop-twinkle 1.4s steps(3, jump-none) infinite;
+    }
+    .shop-twinkle:nth-of-type(2) {
+      animation-delay: 0.45s;
+    }
+    .shop-twinkle:nth-of-type(3) {
+      animation-delay: 0.9s;
+    }
+  }
+  @keyframes shop-rare-shine {
+    0%,
+    55% {
+      transform: translateX(-120%);
+    }
+    100% {
+      transform: translateX(120%);
+    }
+  }
+  @keyframes shop-twinkle {
+    0%,
+    100% {
+      transform: scale(0.6);
+      opacity: 0.3;
+    }
+    50% {
+      transform: scale(1.25);
+      opacity: 1;
+    }
+  }
 }
 
 /* =============================================================
