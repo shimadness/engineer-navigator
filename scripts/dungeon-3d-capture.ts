@@ -81,7 +81,8 @@ async function toExplore(page: Page, max = 40) {
     if (await choice.isVisible()) await choice.click();
     else if (await next.isVisible()) await next.click();
     else if (await page.getByRole("button", { name: "とじる" }).isVisible()) return false;
-    else await logBox(page).click();
+    else if (await logBox(page).isVisible()) await logBox(page).click();
+    else await page.waitForTimeout(700); // 問いの切り替わり中など、押せる物が無い間は待つ
     await page.waitForTimeout(500);
   }
   return up.isVisible();
@@ -302,7 +303,10 @@ async function descend(browser: Browser, kind: Kind) {
       await page.screenshot({ path: join(OUT, `dungeon-3d-${kind}-battle.png`) });
     }
     if (await down.isVisible()) break;
-    if (!(await toExplore(page))) break;
+    if (!(await toExplore(page))) {
+      await page.screenshot({ path: join(OUT, `dungeon-3d-${kind}-stuck.png`) });
+      break;
+    }
   }
   if (await down.isVisible()) {
     await page.screenshot({ path: join(OUT, `dungeon-3d-${kind}-stairs.png`) });
