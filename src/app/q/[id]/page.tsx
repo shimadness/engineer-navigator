@@ -3,6 +3,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { loadPublicQuestion, loadQuestionAnswer } from "@/lib/public-question";
 import { getOptionalUser } from "@/lib/auth";
+import { jsonLdString } from "@/lib/json-ld";
 import { Window, PixelTitle, PixelLabel } from "@/components/retro";
 
 // 良問の公開ページ（Issue #14 Phase 2）。検索資産にする＝問題文と選択肢は
@@ -59,7 +60,7 @@ export default async function PublicQuestionPage({
     <div className="mx-auto max-w-2xl space-y-6">
       <script
         type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }}
+        dangerouslySetInnerHTML={{ __html: jsonLdString(jsonLd) }}
       />
 
       <div>
