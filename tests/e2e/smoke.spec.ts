@@ -102,7 +102,7 @@ test("ウェルカム: 公開ページが表示される @mobile", async ({ page
   ).toBeVisible();
 });
 
-// ダンジョン（一人称探索＋問いに答えて倒す）: 潜行が始まり、迷路を歩けることを確認する。
+// ダンジョン（見下ろしの迷路を歩く＋問いに答えて倒す）: 潜行が始まり、迷路を歩けることを確認する。
 // 最初の一歩の先は抽選（初回は入口の隣が宝箱で確定）なので、数手進めたあとは
 // 「十字キー か 問いのパス か つぎへ か とじる」のどれかが見えればよい、という緩い確認に留める。
 test("ダンジョン: 潜行が始まり、迷路を歩くと何かが起きる", async ({ page }) => {
@@ -142,6 +142,29 @@ test("ダンジョン: 潜行が始まり、迷路を歩くと何かが起きる
   await expect(anyNext.or(up).first()).toBeVisible();
   // 歩けた（タップした所へ動いた）
   expect(await atOf()).not.toEqual(start);
+});
+
+// 一人称（/dungeon?fp）はしばらく残している（docs/design/dungeon-3d-plan.md の決定 6）。残している間に壊れないよう、
+// 一人称の舞台が出て、操作（すすむ・問いのパス・つぎへ）のどれかが出ることだけ見る。前のテストの潜行の続きのこともある
+test("ダンジョン: ?fp で一人称の迷路が出る", async ({ page }) => {
+  await page.goto("/dungeon?fp");
+  await closeTutorialIfShown(page);
+  const dive = page.getByRole("button", { name: /潜る/ });
+  const view = page.getByLabel("迷宮の一人称ビュー");
+  await expect(dive.or(view).first()).toBeVisible();
+  if (await dive.isVisible()) await dive.click();
+  const any = page
+    .getByRole("button", { name: "進む" })
+    .or(page.getByRole("button", { name: /パス/ }))
+    .or(page.getByRole("button", { name: "▶ つぎへ" }));
+  const log = page.locator("div.max-h-\\[150px\\]");
+  for (let i = 0; i < 8 && !(await any.first().isVisible()); i++) {
+    await log.click();
+    await page.waitForTimeout(300);
+  }
+  await expect(view).toBeVisible();
+  await expect(any.first()).toBeVisible();
+  await expect(page.locator("[data-stage-scene]")).toHaveCount(0);
 });
 
 // ゲスト開放機能（GUEST_ALLOWED_APPS）の回帰テスト。ダンジョンのサーバーアクションが
