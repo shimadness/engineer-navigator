@@ -478,6 +478,47 @@ async function trap(browser: Browser, kind: Kind) {
   await startDive(page);
   const dir = join(OUT, "trap");
   mkdirSync(dir, { recursive: true });
+  // 撮影用 DB で、主役の隣の何も無い通路に罠を 1 つ置く（探して歩くと何度も戦闘になり、罠にたどり着けないことがある）
+  {
+    const st = JSON.parse(sqlNow(`select state::jsonb->'map' from "DungeonRun" where id = (${ACTIVE_RUN})`)) as {
+      x: number;
+      y: number;
+      cells: string[];
+      events: Record<string, string>;
+    };
+    const f = [
+      [0, -1],
+      [1, 0],
+      [0, 1],
+      [-1, 0],
+    ].findIndex(([dx, dy]) => st.cells[st.y + dy]?.[st.x + dx] === "." && !st.events[`${st.x + dx},${st.y + dy}`]);
+    if (f >= 0) {
+      const [dx, dy] = [
+        [0, -1],
+        [1, 0],
+        [0, 1],
+        [-1, 0],
+      ][f];
+      const key = `${st.x + dx},${st.y + dy}`;
+      sqlNow(`update "DungeonRun" set state = jsonb_set(state::jsonb, '{map,events,"${key}"}', '"TRAP"') where id = (${ACTIVE_RUN})`);
+      await page.reload();
+      await page.locator("[data-stage-scene]").waitFor();
+      await toExplore(page);
+      await centerStage(page);
+      await page.waitForTimeout(800);
+      // 回していなければ、十字ボタンの上・右・下・左 = 迷路の北・東・南・西
+      await page.getByRole("button", { name: ["上へ", "右へ", "下へ", "左へ"][f] }).click();
+      const stage = page.locator("[data-stage-scene]");
+      for (let k = 0; k < 20; k++) {
+        await stage.screenshot({ path: join(dir, `${kind}-${String(k).padStart(2, "0")}.png`) });
+        await page.waitForTimeout(30);
+      }
+      await page.waitForTimeout(600);
+      await page.screenshot({ path: join(OUT, `dungeon-3d-${kind}-trap.png`) });
+      await closeWithVideo(ctx, page, `dungeon-3d-${kind}-trap`);
+      return;
+    }
+  }
   const stage = page.locator("[data-stage-scene]");
   for (let i = 0; i < 40; i++) {
     const traps = trapsNow();

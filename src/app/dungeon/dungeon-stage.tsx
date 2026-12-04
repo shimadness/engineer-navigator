@@ -21,6 +21,7 @@ import { StageScene, type StageControl } from "@/components/stage-scene";
 import { AVATAR_VOX_PALETTE } from "@/components/pixel-avatar-data";
 import { DIRS, cellKey, isOpen, visibleFrom } from "@/lib/dungeon/map";
 import {
+  CELL,
   FLOOR_H,
   battleSpots,
   cellToScene,
@@ -35,6 +36,7 @@ import {
 } from "@/lib/dungeon/map3d";
 import { enemyVoxSrc } from "@/lib/stack/assets";
 import { faceOf } from "@/lib/stack";
+import { STACK_STYLE } from "@/lib/stack/style";
 import type { DiveView } from "./session-actions";
 
 /** 1 マス歩く時間（ms）。今の「すすむ」長押しの間隔（240ms）と同じくらい */
@@ -43,6 +45,12 @@ const STEP_MS = 230;
 const BATTLE_ZOOM = 2;
 /** 敵が影のままでいる時間（ms）。この間に敵の絵を読む */
 const VEIL_MS = 520;
+
+/** 場面の点から、画面の奥へ 0.7 マスずらした点（カメラの向き dir で決まる） */
+const lookAbove = (p: { x: number; y: number }, dir: number) => {
+  const a = (dir * Math.PI * 2) / STACK_STYLE.dirs;
+  return { x: p.x - Math.sin(a) * CELL * 0.7, y: p.y - Math.cos(a) * CELL * 0.7 };
+};
 
 const reducedMotion = () =>
   typeof window !== "undefined" && !!window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
@@ -133,7 +141,8 @@ export function DungeonStage(props: {
             ? { src: enemyVoxSrc(foe.sprite), ...spots.foe, veil: veiled ? (foe.boss ? 1 : 0) : undefined }
             : undefined,
         chest: chestOpen !== null && spots ? { ...spots.foe, open: chestOpen } : undefined,
-        focus: spots?.center,
+        // 宝箱は中身が箱の上へ飛び出すので、見る点を画面の奥へずらして箱を下げる（スマホで右上のボタンに重ならない）
+        focus: spots && chestOpen !== null ? lookAbove(spots.center, dir) : spots?.center,
         mark,
         dir,
         hideAt: chestOpen !== null ? at : undefined,
