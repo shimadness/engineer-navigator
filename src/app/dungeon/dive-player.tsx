@@ -587,6 +587,7 @@ export function DivePlayer(props: {
           ref={stageRef}
           map={v.map}
           floorKey={`${v.runId}:${v.floor}`}
+          floor={v.floor}
           avatarSprite={props.avatarSprite}
           foe={v.phase === "BATTLE" && v.foe ? { sprite: v.foe.sprite, boss: v.foe.boss } : null}
           chest={chest}

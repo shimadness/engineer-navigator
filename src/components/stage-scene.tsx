@@ -1007,7 +1007,7 @@ export function StageScene(props: {
           if (pose) z += pose.up;
         }
         if (!st) return;
-        const f = renderStack(st, { dir: turnDir(d, 0), pitch, line });
+        const f = renderStack(st, { dir: turnDir(d, 0), pitch, line: it.line === false ? null : line });
         const p = project({ x: pos.x, y: pos.y, z }, dir, { pitch });
         const x0 = Math.round(ox + p.x - f.pivotX),
           y0 = Math.round(oy + p.y - f.pivotY);
@@ -1283,10 +1283,10 @@ export function StageScene(props: {
       const step = L.turnStep ?? 1;
       const jobs: (() => void)[] = [];
       const seenJob = new Set<string>();
-      const add = (st: Stack | undefined, d: number, key: string) => {
+      const add = (st: Stack | undefined, d: number, key: string, ln: string | null = line) => {
         if (!st || seenJob.has(key)) return;
         seenJob.add(key);
-        jobs.push(() => void imageOf(renderStack(st, { dir: turnDir(d, 0), pitch, line })));
+        jobs.push(() => void imageOf(renderStack(st, { dir: turnDir(d, 0), pitch, line: ln })));
       };
       for (let k = 1; k * step < STACK_STYLE.dirs; k++) {
         const view = turnDir(dirRef.current, k * step);
@@ -1294,7 +1294,7 @@ export function StageScene(props: {
         for (const it of L.items) {
           const st = dims(it.id);
           const d = it.faceCamera ? 0 : view + (it.face ?? 0);
-          add(st, d, `${it.src}:${it.maxH ?? 0}:${turnDir(d, 0)}`);
+          add(st, d, `${it.src}:${it.maxH ?? 0}:${turnDir(d, 0)}:${it.line === false}`, it.line === false ? null : line);
         }
       }
       type Idle = { timeRemaining: () => number };

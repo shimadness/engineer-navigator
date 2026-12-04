@@ -2,10 +2,13 @@
 // 開発 DB に触らないよう、E2E と同じ作りの別 DB で立てた dev サーバーに向ける:
 //   E2E_DATABASE_URL=postgresql://navi:navi@localhost:5433/engineer_navigator_dgn3d_e2e npx tsx tests/e2e/prepare-db.ts
 //   DATABASE_URL=<同じ> DEV_LOGIN_ENABLED=true NEXT_DIST_DIR=.next-e2e ANTHROPIC_API_KEY= npx next dev -p 3123
-//   OUT=<出力先> npx tsx scripts/dungeon-3d-capture.ts [shots|perf]
+//   OUT=<出力先> npx tsx scripts/dungeon-3d-capture.ts [shots|perf|descend|fx|floors|palette|trap]
+//   palette: 同じ迷路のまま階の色だけ 1〜5 に替えて撮る（撮影用 DB の state.floor を書き換える）
+//   floors: 1 回の潜行で 5 階まで降り、階ごとの色を撮る（floors/<画面>-<階>.png）。trap: 罠の場所を撮影用 DB から読んで踏みに行く
 // 潜行はその DB の中で 1 回使う（進行中の潜行があればその続きから）。
 
 import { chromium, type Browser, type BrowserContext, type Page } from "@playwright/test";
+import { execFileSync } from "node:child_process";
 import { mkdirSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -102,8 +105,15 @@ async function startDive(page: Page) {
   await page.waitForTimeout(1200);
 }
 
+/** 舞台を画面のまん中へ（上の固定の見出しに舞台の上のほうが隠れないように） */
+async function centerStage(page: Page) {
+  await page.evaluate(() => document.querySelector("[data-stage-scene]")?.scrollIntoView({ block: "center" }));
+  await page.waitForTimeout(150);
+}
+
 /** 見えている行き先の画面の位置（events = 出来事を先に／floor = 何も無い床だけ／explore = 階段か、まだ見ていない所の手前） */
 async function target(page: Page, mode: "events" | "floor" | "explore") {
+  await centerStage(page);
   return page.evaluate((mode) => {
     type G = {
       at: [number, number];
@@ -122,29 +132,40 @@ async function target(page: Page, mode: "events" | "floor" | "explore") {
       if (!s) return null;
       const px = cv.left + s.x,
         py = cv.top + s.y;
-      return px > cv.left + 12 && px < cv.right - 12 && py > cv.top + 60 && py < cv.bottom - 12 ? { x: px, y: py } : null;
+      const hit = document.elementFromPoint(px, py);
+      const onStage = !!hit && !!document.querySelector("[data-stage-scene]")?.contains(hit);
+      return onStage && px > cv.left + 12 && px < cv.right - 12 && py > cv.top + 60 && py < cv.bottom - 12 ? { x: px, y: py } : null;
     };
     if (mode === "explore") {
       const st = g.objects.find((o) => o.kind === "STAIRS" && seen.has(`${o.x},${o.y}`));
       const sp = st && inView(st.x, st.y);
       if (sp) return sp;
-      // まだ見ていないマスの隣の床（近い順）
+      // 行き先: 階段が見えていれば階段、無ければまだ見ていないマスの隣の床（フロンティア）
+      const goals: [number, number][] = [];
+      if (st) goals.push([st.x, st.y]);
+      else
+        g.cells.forEach((row, y) =>
+          [...row].forEach((c, x) => {
+            if (c !== "." || !seen.has(`${x},${y}`)) return;
+            const frontier = [
+              [0, -1],
+              [1, 0],
+              [0, 1],
+              [-1, 0],
+            ].some(([dx, dy]) => g.cells[y + dy]?.[x + dx] === "." && !seen.has(`${x + dx},${y + dy}`));
+            if (frontier) goals.push([x, y]);
+          }),
+        );
+      // 画面の中で、行き先にいちばん近い（同じなら今いる所から近い）何も無い床
       let best: { x: number; y: number } | null = null,
-        near = Infinity;
+        score = Infinity;
       g.cells.forEach((row, y) =>
         [...row].forEach((c, x) => {
           const k = `${x},${y}`;
-          if (c !== "." || !seen.has(k) || (x === g.at[0] && y === g.at[1])) return;
-          const frontier = [
-            [0, -1],
-            [1, 0],
-            [0, 1],
-            [-1, 0],
-          ].some(([dx, dy]) => g.cells[y + dy]?.[x + dx] === "." && !seen.has(`${x + dx},${y + dy}`));
-          if (!frontier) return;
-          const d = Math.abs(x - g.at[0]) + Math.abs(y - g.at[1]);
-          const p = d < near ? inView(x, y) : null;
-          if (p) [best, near] = [p, d];
+          if (c !== "." || !seen.has(k) || ev.has(k) || (x === g.at[0] && y === g.at[1])) return;
+          const d = Math.min(...goals.map(([gx, gy]) => Math.abs(gx - x) + Math.abs(gy - y))) * 100 + Math.abs(x - g.at[0]) + Math.abs(y - g.at[1]);
+          const p = d < score ? inView(x, y) : null;
+          if (p) [best, score] = [p, d];
         }),
       );
       if (best) return best;
@@ -330,6 +351,7 @@ async function fx(browser: Browser, kind: Kind) {
   const stage = page.locator("[data-stage-scene]");
   const want = new Set((process.env.FX ?? "TREASURE,ENCOUNTER,BOSS").split(","));
   for (let i = 0; i < Number(process.env.FX_TRIES ?? 12) && want.size; i++) {
+    await centerStage(page);
     const t = await page.evaluate((kinds) => {
       type G = {
         at: [number, number];
@@ -348,7 +370,9 @@ async function fx(browser: Browser, kind: Kind) {
       const x = cv.left + s.x,
         y = cv.top + s.y - 4;
       // 画面の外（舞台の外・上のボタンの所）は狙わない
-      return x > cv.left + 12 && x < cv.right - 12 && y > cv.top + 60 && y < cv.bottom - 12 ? { x, y, kind: o.kind } : null;
+      const hit = document.elementFromPoint(x, y);
+      const onStage = !!hit && !!document.querySelector("[data-stage-scene]")?.contains(hit);
+      return onStage && x > cv.left + 12 && x < cv.right - 12 && y > cv.top + 60 && y < cv.bottom - 12 ? { x, y, kind: o.kind } : null;
     }, [...want]);
     if (!t) {
       const f = (await target(page, "explore")) ?? (await target(page, "floor"));
@@ -386,6 +410,174 @@ async function fx(browser: Browser, kind: Kind) {
   await closeWithVideo(ctx, page, `dungeon-3d-${kind}-fx`);
 }
 
+// ---------------------------------------------------------------------------
+// 階ごとの色: 階段を探して降りるのをくり返し、各階に着いたところを撮る
+// ---------------------------------------------------------------------------
+async function floors(browser: Browser, kind: Kind) {
+  const { ctx, page } = await open(browser, kind, true);
+  await startDive(page);
+  const dir = join(OUT, "floors");
+  mkdirSync(dir, { recursive: true });
+  const down = page.getByRole("button", { name: /降りる/ });
+  const floorNo = async () =>
+    Number((await page.locator("span.text-royal2 > span.text-inksoft").first().textContent())?.match(/(\d)\s*\/\s*\d/)?.[1] ?? 0);
+  for (let f = 0; f < 5; f++) {
+    const no = await floorNo();
+    // 着いてすぐと、少し歩いて見えるマスが増えたところ
+    await page.screenshot({ path: join(dir, `${kind}-${no}.png`) });
+    for (let i = 0; i < 2; i++) {
+      const t = await target(page, "explore");
+      if (!t) break;
+      await tap(page, kind, t);
+      await page.waitForTimeout(1600);
+      if (!(await toExplore(page))) break;
+    }
+    if (!(await down.isVisible())) await page.screenshot({ path: join(dir, `${kind}-${no}-walk.png`) });
+    if (no >= 5) break;
+    for (let i = 0; i < 40 && !(await down.isVisible()); i++) {
+      // ときどき出来事（敵・宝箱）にも向かう（階段への道をふさいでいることがある）
+      const t =
+        (i % 4 === 3 ? await target(page, "events") : null) ?? (await target(page, "explore")) ?? (await target(page, "floor"));
+      if (t) await tap(page, kind, t);
+      await page.waitForTimeout(1500);
+      if (await down.isVisible()) break;
+      if (!(await toExplore(page, 150))) break;
+    }
+    if (!(await down.isVisible())) {
+      console.log(`floors: ${no} 階で階段が見つからなかった`);
+      await page.screenshot({ path: join(dir, `${kind}-${no}-stuck.png`) });
+      break;
+    }
+    await down.click();
+    await page.waitForTimeout(3500);
+    await toExplore(page);
+  }
+  await closeWithVideo(ctx, page, `dungeon-3d-${kind}-floors`);
+}
+
+// ---------------------------------------------------------------------------
+// 罠: 罠の場所を撮影用 DB（DATABASE_URL の DB）から読み、見えている床を伝ってそこまで歩いて踏む。踏む前後を連写
+// ---------------------------------------------------------------------------
+/** 撮影用 DB に SQL を流す（開発 DB には向けない） */
+function sqlNow(sql: string) {
+  const db = (process.env.DATABASE_URL ?? "postgresql://navi:navi@localhost:5433/engineer_navigator_dgn3d_e2e").split("/").pop()!;
+  if (!db.includes("e2e")) throw new Error(`撮影用 DB ではない: ${db}`);
+  return execFileSync("docker", ["exec", "engineer-navigator-db-1", "psql", "-U", "navi", "-d", db, "-tAc", sql]).toString().trim();
+}
+const ACTIVE_RUN = `select r.id from "DungeonRun" r join "User" u on u.id = r."userId" where u.email = 'engineer@sysnavi.co.jp' and r.status = 'ACTIVE' order by r."createdAt" desc limit 1`;
+
+function trapsNow(): [number, number][] {
+  const out = sqlNow(`select (state::jsonb)->'map'->'events' from "DungeonRun" where id = (${ACTIVE_RUN})`);
+  if (!out) return [];
+  return Object.entries(JSON.parse(out) as Record<string, string>)
+    .filter(([, k]) => k === "TRAP")
+    .map(([k]) => k.split(",").map(Number) as [number, number]);
+}
+async function trap(browser: Browser, kind: Kind) {
+  const { ctx, page } = await open(browser, kind, true);
+  await startDive(page);
+  const dir = join(OUT, "trap");
+  mkdirSync(dir, { recursive: true });
+  const stage = page.locator("[data-stage-scene]");
+  for (let i = 0; i < 40; i++) {
+    const traps = trapsNow();
+    await centerStage(page);
+    // 罠が無い階なら、階段を探して降りる
+    const t = await page.evaluate((traps) => {
+      type G = {
+        at: [number, number];
+        seen: string[];
+        cells: string[];
+        objects: { x: number; y: number; kind: string }[];
+        screenOf: (x: number, y: number) => { x: number; y: number } | null;
+      };
+      const g = (window as unknown as { __dgn?: G }).__dgn;
+      const cv = document.querySelector("[data-stage-scene]")?.getBoundingClientRect();
+      if (!g || !cv) return null;
+      const seen = new Set(g.seen);
+      const ev = new Set(g.objects.filter((o) => o.kind !== "OPENED").map((o) => `${o.x},${o.y}`));
+      const inView = (x: number, y: number) => {
+        const s = g.screenOf(x, y);
+        if (!s) return null;
+        const px = cv.left + s.x,
+          py = cv.top + s.y;
+        // 舞台の上に別の物（ページの上の固定の見出し・十字ボタン）が重なっている所は狙わない
+        const hit = document.elementFromPoint(px, py);
+        const onStage = !!hit && !!document.querySelector("[data-stage-scene]")?.contains(hit);
+        return onStage && px > cv.left + 12 && px < cv.right - 12 && py > cv.top + 60 && py < cv.bottom - 12 ? { x: px, y: py } : null;
+      };
+      for (const [x, y] of traps) {
+        const p = seen.has(`${x},${y}`) && inView(x, y);
+        if (p) return { ...p, onTrap: true };
+      }
+      // 罠にいちばん近い、見えている何も無い床
+      let best: { x: number; y: number } | null = null,
+        near = Infinity;
+      g.cells.forEach((row, y) =>
+        [...row].forEach((c, x) => {
+          const k = `${x},${y}`;
+          if (c !== "." || !seen.has(k) || ev.has(k) || (x === g.at[0] && y === g.at[1])) return;
+          const d = Math.min(...traps.map(([tx, ty]) => Math.abs(tx - x) + Math.abs(ty - y)));
+          const p = d < near ? inView(x, y) : null;
+          if (p) [best, near] = [p, d];
+        }),
+      );
+      return best ? { ...(best as { x: number; y: number }), onTrap: false } : null;
+    }, traps);
+    if (!traps.length || !t) {
+      const down = page.getByRole("button", { name: /降りる/ });
+      if (await down.isVisible()) {
+        await down.click();
+        await page.waitForTimeout(3500);
+      } else {
+        const f = (await target(page, "explore")) ?? (await target(page, "floor"));
+        if (f) await tap(page, kind, f);
+        await page.waitForTimeout(1500);
+      }
+      if (!(await toExplore(page))) break;
+      continue;
+    }
+    await tap(page, kind, t);
+    if (!t.onTrap) {
+      await page.waitForTimeout(1500);
+      if (!(await toExplore(page))) break;
+      continue;
+    }
+    for (let k = 0; k < 20; k++) {
+      await stage.screenshot({ path: join(dir, `${kind}-${String(k).padStart(2, "0")}.png`) });
+      await page.waitForTimeout(60);
+    }
+    await page.waitForTimeout(600);
+    await page.screenshot({ path: join(OUT, `dungeon-3d-${kind}-trap.png`) });
+    break;
+  }
+  await closeWithVideo(ctx, page, `dungeon-3d-${kind}-trap`);
+}
+
+// ---------------------------------------------------------------------------
+// 色の見比べ: 同じ迷路のまま、潜行の何階目か（state.floor）だけを撮影用 DB で 1〜5 に替えて撮る（palette/<画面>-<階>.png）
+// ---------------------------------------------------------------------------
+async function palette(browser: Browser, kind: Kind) {
+  const { ctx, page } = await open(browser, kind);
+  await startDive(page);
+  const dir = join(OUT, "palette");
+  mkdirSync(dir, { recursive: true });
+  const orig = sqlNow(`select (state::jsonb)->'floor' from "DungeonRun" where id = (${ACTIVE_RUN})`);
+  try {
+    for (let f = 1; f <= 5; f++) {
+      sqlNow(`update "DungeonRun" set state = jsonb_set(state::jsonb, '{floor}', '${f}') where id = (${ACTIVE_RUN})`);
+      await page.reload();
+      await page.locator("[data-stage-scene]").waitFor();
+      await centerStage(page);
+      await page.waitForTimeout(2500);
+      await page.locator("[data-stage-scene]").screenshot({ path: join(dir, `${kind}-${f}.png`) });
+    }
+  } finally {
+    sqlNow(`update "DungeonRun" set state = jsonb_set(state::jsonb, '{floor}', '${orig || 1}') where id = (${ACTIVE_RUN})`);
+  }
+  await ctx.close();
+}
+
 async function main() {
   const what = process.argv[2] ?? "shots";
   const browser = await chromium.launch();
@@ -393,6 +585,9 @@ async function main() {
     if (what === "shots") for (const k of (process.env.KIND ?? "pc,sp").split(",") as Kind[]) await shots(browser, k);
     if (what === "perf") await perf(browser);
     if (what === "fx") for (const k of (process.env.KIND ?? "pc").split(",") as Kind[]) await fx(browser, k);
+    if (what === "floors") for (const k of (process.env.KIND ?? "pc").split(",") as Kind[]) await floors(browser, k);
+    if (what === "palette") for (const k of (process.env.KIND ?? "pc,sp").split(",") as Kind[]) await palette(browser, k);
+    if (what === "trap") for (const k of (process.env.KIND ?? "pc").split(",") as Kind[]) await trap(browser, k);
     if (what === "descend") for (const k of (process.env.KIND ?? "pc").split(",") as Kind[]) await descend(browser, k);
   } finally {
     await browser.close();

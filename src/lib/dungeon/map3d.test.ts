@@ -3,7 +3,9 @@ import { generateFloor, cellKey, isOpen, visibleFrom, type FloorMap } from "./ma
 import {
   CELL,
   battleSpots,
+  THEMES,
   cellToScene,
+  decorOf,
   dungeonLayout,
   facingToScreen,
   findPath,
@@ -13,6 +15,7 @@ import {
   sceneToCell,
   screenToFacing,
   steppedOnHidden,
+  themeOf,
 } from "./map3d";
 import { project } from "@/lib/stack/scene";
 
@@ -202,10 +205,16 @@ describe("genDungeonVox", () => {
     for (const src of [
       "gen:dgn:void",
       "gen:dgn:floor:0",
-      "gen:dgn:floor:1",
-      "gen:dgn:wall:18",
-      "gen:dgn:wall:4",
+      "gen:dgn:floor:1:4",
+      "gen:dgn:wall:10",
+      "gen:dgn:wall:4:2",
       "gen:dgn:stairs",
+      "gen:dgn:stairs:3",
+      "gen:dgn:torch",
+      "gen:dgn:glow:1",
+      "gen:dgn:pot:2",
+      "gen:dgn:rubble:3",
+      "gen:dgn:crystal:4",
       "gen:dgn:chest:0",
       "gen:dgn:chest:1",
       "gen:dgn:shade:0",
@@ -220,6 +229,109 @@ describe("genDungeonVox", () => {
   });
   it("ほかの場面の src は起こさない", () => {
     expect(genDungeonVox("gen:floor:wood:10x10")).toBeNull();
+  });
+});
+
+describe("階ごとの色", () => {
+  const lum = (hex: string) => {
+    const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  };
+  it("どの階も、床がいちばん明るく、壁の上面がいちばん暗い（壁の上が床に見えない）", () => {
+    for (const T of THEMES) {
+      expect(lum(T.floorA)).toBeGreaterThan(lum(T.side) + 40);
+      expect(lum(T.floorB)).toBeGreaterThan(lum(T.lip));
+      expect(lum(T.side)).toBeGreaterThan(lum(T.top));
+    }
+  });
+  it("潜行の 1〜5 階で 5 つの色を順に使い、6 階目からは繰り返す", () => {
+    expect([1, 2, 3, 4, 5].map(themeOf)).toEqual([0, 1, 2, 3, 4]);
+    expect(themeOf(6)).toBe(0);
+    expect(themeOf(0)).toBe(0);
+  });
+  it("色の組は床・壁の src に入る（階が変われば絵も変わる）", () => {
+    const map = generateFloor({ rng: rng(5), boss: false, firstDive: false });
+    const objects: { x: number; y: number; kind: "STAIRS" }[] = [];
+    const base = { map: { ...map, objects }, seen: new Set(map.seen), hero: { x: 0, y: 0, face: 0, src: "/x.vox" }, dir: 0 };
+    const srcs = (t: number) => new Set(dungeonLayout({ ...base, theme: t }).items.map((i) => i.src));
+    expect(srcs(0).has("gen:dgn:floor:0:0")).toBe(true);
+    expect(srcs(3).has("gen:dgn:wall:10:3")).toBe(true);
+    // 壁と床は線を引かない（ブロックの境目に格子が出ない）
+    const L = dungeonLayout(base);
+    expect(L.items.filter((i) => /^[fwl]\d/.test(i.id)).every((i) => i.line === false)).toBe(true);
+  });
+});
+
+describe("decorOf（飾り）", () => {
+  const maps = [1, 2, 3, 4, 5, 6, 7, 8].map((seed) => generateFloor({ rng: rng(seed), boss: false, firstDive: seed === 1 }));
+  it("同じ迷路なら同じ所に置く（読み直しても動かない）", () => {
+    for (const m of maps) expect(decorOf(m)).toEqual(decorOf({ n: m.n, cells: [...m.cells] }));
+  });
+  it("たいまつは通路に面した壁に付け、1 本は入口のそば。互いに離す", () => {
+    for (const m of maps) {
+      const torches = decorOf(m).filter((d) => d.kind === "torch");
+      expect(torches.length).toBeGreaterThan(1);
+      for (const t of torches) {
+        expect(isOpen(m, ...t.cell)).toBe(true);
+        expect(isOpen(m, ...t.wall!)).toBe(false);
+        expect(Math.abs(t.cell[0] - t.wall![0]) + Math.abs(t.cell[1] - t.wall![1])).toBe(1);
+      }
+      expect(torches.some((t) => Math.max(...t.cell) <= 2)).toBe(true);
+      for (const a of torches)
+        for (const b of torches)
+          if (a !== b) expect(Math.abs(a.cell[0] - b.cell[0]) + Math.abs(a.cell[1] - b.cell[1])).toBeGreaterThanOrEqual(4);
+    }
+  });
+  it("壺・結晶・がれきは通路のマスの隅に置く。入口と、同じマスの重なりは避ける", () => {
+    for (const m of maps) {
+      const ds = decorOf(m).filter((d) => d.kind !== "torch");
+      expect(new Set(ds.map((d) => d.kind)).size).toBe(3);
+      const cells = ds.map((d) => cellKey(...d.cell));
+      expect(new Set(cells).size).toBe(cells.length);
+      for (const d of ds) {
+        expect(isOpen(m, ...d.cell)).toBe(true);
+        expect(d.cell).not.toEqual([1, 1]);
+        const c = cellToScene(m.n, ...d.cell);
+        // まん中（主役が通る所）から外し、マスの外には出さない
+        expect(Math.hypot(d.x - c.x, d.y - c.y)).toBeGreaterThan(4);
+        expect(Math.max(Math.abs(d.x - c.x), Math.abs(d.y - c.y))).toBeLessThan(CELL / 2);
+      }
+    }
+  });
+  it("並べ方: 見ていないマス・出来事が見えているマスの飾りは隠す。顔ぶれは変わらない", () => {
+    const m = maps[0];
+    const objects = Object.entries(m.events)
+      .filter(([, k]) => k !== "TRAP")
+      .map(([k, kind]) => {
+        const [x, y] = k.split(",").map(Number);
+        return { x, y, kind };
+      });
+    const hero = { ...cellToScene(m.n, m.x, m.y), face: 0, src: "/x.vox" };
+    const allSeen = new Set<string>();
+    for (let y = 0; y < m.n; y++) for (let x = 0; x < m.n; x++) allSeen.add(cellKey(x, y));
+    const a = dungeonLayout({ map: { ...m, objects }, seen: new Set(m.seen), hero, dir: 0 });
+    const b = dungeonLayout({ map: { ...m, objects }, seen: allSeen, hero, dir: 0 });
+    const ids = (l: typeof a) => l.items.filter((i) => /^(dec|glow)/.test(i.id)).map((i) => `${i.id}:${i.src}`);
+    expect(ids(b)).toEqual(ids(a));
+    const busy = new Set(objects.map((o) => cellKey(o.x, o.y)));
+    for (const it of b.items.filter((i) => i.id.startsWith("dec") && i.src !== "gen:dgn:torch")) {
+      const d = decorOf(m)[Number(it.id.slice(3))];
+      expect(!!it.hidden).toBe(busy.has(cellKey(...d.cell)));
+    }
+    expect(a.items.filter((i) => i.id.startsWith("dec")).some((i) => i.hidden)).toBe(true);
+  });
+  it("たいまつは、壁の裏側（カメラから見て向こう）に回ったら隠す", () => {
+    const m = maps[2];
+    const allSeen = new Set<string>();
+    for (let y = 0; y < m.n; y++) for (let x = 0; x < m.n; x++) allSeen.add(cellKey(x, y));
+    const far = { ...cellToScene(m.n, 0, 0), face: 0, src: "/x.vox" }; // カットアウェイが効かない隅
+    const ds = decorOf(m);
+    const north = ds.findIndex((d) => d.kind === "torch" && d.wall![1] === d.cell[1] - 1); // 通路の北の壁（南を向く）
+    if (north < 0) return;
+    const at = (dir: number) =>
+      dungeonLayout({ map: { ...m, objects: [] }, seen: allSeen, hero: far, dir }).items.find((i) => i.id === `dec${north}`)!;
+    expect(at(0).hidden).toBeFalsy(); // 手前を向いている
+    expect(at(4).hidden).toBe(true); // 180° 回すと壁の向こう
   });
 });
 

@@ -31,6 +31,7 @@ import {
   genDungeonVox,
   sceneToCell,
   screenToFacing,
+  themeOf,
 } from "@/lib/dungeon/map3d";
 import { enemyVoxSrc } from "@/lib/stack/assets";
 import { faceOf } from "@/lib/stack";
@@ -70,6 +71,8 @@ export function DungeonStage(props: {
   map: ViewMap;
   /** 階が変わったら舞台を作り直す（丸く明ける） */
   floorKey: string;
+  /** 潜行の何階目か（1 始まり）。床と壁の色を替える */
+  floor: number;
   avatarSprite: string;
   foe: { sprite: string; boss?: boolean } | null;
   /** 開けている宝箱（主役の横に箱を出し、開封演出を上に重ねる） */
@@ -84,7 +87,7 @@ export function DungeonStage(props: {
   children?: ReactNode;
   ref?: Ref<DungeonStageHandle>;
 }) {
-  const { map, foe, floorKey, avatarSprite, chest, canMove, onWalk, onBump, className, children, ref } = props;
+  const { map, foe, floorKey, floor, avatarSprite, chest, canMove, onWalk, onBump, className, children, ref } = props;
   const stage = useRef<StageControl>(null);
   const boxRef = useRef<HTMLDivElement>(null);
   // サーバーの状態が変わったら（歩き終えて取り込んだ・階が変わった）、表示の位置をそこに合わせる
@@ -134,10 +137,11 @@ export function DungeonStage(props: {
         mark,
         dir,
         hideAt: chestOpen !== null ? at : undefined,
+        theme: themeOf(floor),
       }),
       startDir: dir,
     };
-  }, [map, seen, at, face, foe, veiled, chestOpen, mark, dir, heroSrc, n]);
+  }, [map, seen, at, face, foe, veiled, chestOpen, mark, dir, heroSrc, n, floor]);
   const layoutRef = useRef(layout);
   useEffect(() => {
     layoutRef.current = layout;
