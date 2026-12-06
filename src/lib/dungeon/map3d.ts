@@ -1,8 +1,10 @@
 // ダンジョンの見下ろし 3D。迷路（サーバーが渡す DiveView.map）を StageScene の並べ方に起こす純ロジック。
 // 方針: docs/design/dungeon-3d-plan.md。描画は StageScene（src/components/stage-scene.tsx）、画面は src/app/dungeon/dungeon-stage.tsx。
 //
-// 2026-12-03 オーナー決定: 見た目は案 A「箱庭」（高い石の壁＋床のタイル、主役の手前の壁だけ低くするカットアウェイ）、
-// 90° ずつ回す、迷路は 11×11 のまま（部屋は足さない）、見えるマスは「まっすぐ壁まで」（map.ts の visibleFrom）。
+// 2026-12-03 オーナー決定: 見た目は案 A「箱庭」（高い石の壁＋床のタイル）、90° ずつ回す、
+// 迷路は 11×11 のまま（部屋は足さない）、見えるマスは「まっすぐ壁まで」（map.ts の visibleFrom）。
+// 2026-12-06: 主役の手前の壁を低くするカットアウェイはやめた（1 歩ごとに壁が出し消しされ、迷路の形が変わったように見えた）。
+// 壁はどこも WALL_H。手前の壁に隠れた主役は StageScene の影の形（occlusion: "silhouette"）で見せる。
 //
 // - 1 マス = CELL ボクセル四方。床のタイルと壁のブロックを「物」として 1 マスずつ置く（StageScene が奥から並べる）。
 //   1 枚の大きな地面にしないのは、(1) 壁の陰に主役が入ったときの前後を正しくするため、(2) まだ見ていないマスを
@@ -34,12 +36,11 @@ export const CELL = 24;
 /** 床のタイルの厚み。床の上に立つ物はこの高さに置く */
 export const FLOOR_H = 2;
 /**
- * 壁の高さ（案 A 箱庭）と、カットアウェイで低くした壁の高さ。
+ * 壁の高さ（案 A 箱庭）。どの壁も同じ高さ。
  * 18 だと 1 マスの奥行き（傾き 0.62 で 15）より高く、東西の通路の床が手前の壁の上面に丸ごと隠れていた（12/4 に 10 へ）。
  * 10 なら東西の通路にも床が 1/3 ほど見え、主役（高さ 20）は壁から頭が出る
  */
 export const WALL_H = 10;
-export const CUT_WALL_H = 4;
 /** 回す段数（8 方向のうち 2 段 = 90° ずつ）。十字ボタンの向きがぶれない */
 export const TURN_STEP = 2;
 /** たいまつを壁に付ける高さ（床から。炎の先が壁の上面より少しだけ出る） */
@@ -55,19 +56,6 @@ const SLOTS: Record<ViewObjectKind, number> = {
   OPENED: 4,
   TRAP: 0,
 };
-
-/**
- * カットアウェイ: 主役の手前（画面の下側）の近くにある壁か。dir はカメラの向き（0〜7）。
- * 場面の座標の差（壁 − 主役）で見る。手前に 2 マス・左右に 1.5 マスの範囲
- */
-export function isCutaway(dx: number, dy: number, dir: number, dirs = STACK_STYLE.dirs) {
-  const a = (dir * Math.PI * 2) / dirs,
-    c = Math.cos(a),
-    s = Math.sin(a);
-  const rx = dx * c - dy * s,
-    depth = dx * s + dy * c;
-  return depth > CELL * 0.3 && depth <= CELL * 2.2 && Math.abs(rx) <= CELL * 1.6;
-}
 
 /** マス → 場面の座標（迷路のまん中が 0）。x は右、y は手前 */
 export function cellToScene(n: number, cx: number, cy: number) {
@@ -308,7 +296,7 @@ export type DungeonScene = {
   focus?: { x: number; y: number };
   /** 行き先の印 */
   mark?: [number, number];
-  /** カメラの向き（0〜7。カットアウェイに使う） */
+  /** カメラの向き（0〜7。たいまつが壁の裏に回ったかに使う） */
   dir: number;
   /** 主役が立っているマスのぶんの出来事を隠す（宝箱の開封演出を上に重ねている間） */
   hideAt?: [number, number];
@@ -323,7 +311,6 @@ export function dungeonLayout(s: DungeonScene): StageLayout {
   const walls: StageItem[] = [];
   const open = (x: number, y: number) => isOpen(map, x, y);
   const t = themeIndex(s.theme ?? 0);
-  const cutAt = new Set<string>();
   for (let y = 0; y < n; y++)
     for (let x = 0; x < n; x++) {
       const p = cellToScene(n, x, y);
@@ -337,12 +324,8 @@ export function dungeonLayout(s: DungeonScene): StageLayout {
       let exposed = false;
       for (let dy = -1; dy <= 1 && !exposed; dy++) for (let dx = -1; dx <= 1; dx++) if (open(x + dx, y + dy)) exposed = true;
       if (!exposed) continue;
-      // カットアウェイの壁は、高い壁と低い壁を両方置いて hidden で切り替える（絵の読み直しをしない）
       // 壁は線を引かない（ブロックの境目に線が出ると、壁の上面がタイルに見える）。上面は暗く、ひと続きの塊に見せる
-      const cut = isCutaway(p.x - s.hero.x, p.y - s.hero.y, s.dir);
-      if (cut) cutAt.add(k);
-      walls.push({ id: `w${k}`, src: `gen:dgn:wall:${WALL_H}:${t}`, ...p, hidden: hidden || cut, line: false });
-      walls.push({ id: `l${k}`, src: `gen:dgn:wall:${CUT_WALL_H}:${t}`, ...p, hidden: hidden || !cut, line: false });
+      walls.push({ id: `w${k}`, src: `gen:dgn:wall:${WALL_H}:${t}`, ...p, hidden, line: false });
     }
 
   // 出来事は種類ごとの枠に割り当てる（見えている物から）
@@ -377,11 +360,11 @@ export function dungeonLayout(s: DungeonScene): StageLayout {
     const k = cellKey(...d.cell);
     if (d.kind === "torch") {
       const w = cellKey(...d.wall!);
-      // 壁に付ける。壁がカットアウェイで低くなっている間と、壁の向こう側（カメラから見て裏）に回った間は消す。明かりは床に敷く
+      // 壁に付ける。壁の向こう側（カメラから見て裏）に回った間は消す。明かりは床に敷く
       const a = (s.dir * Math.PI * 2) / STACK_STYLE.dirs;
       const [wx, wy] = d.wall!;
       const back = (d.cell[0] - wx) * Math.sin(a) + (d.cell[1] - wy) * Math.cos(a) < -0.5;
-      const hidden = !seen.has(w) || cutAt.has(w) || back;
+      const hidden = !seen.has(w) || back;
       decor.push({ id: `dec${i}`, src: "gen:dgn:torch", x: d.x, y: d.y, z: TORCH_Z, face: d.face, hidden });
       decor.push({
         id: `glow${i}`,

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { generateFloor, cellKey, isOpen, visibleFrom, type FloorMap } from "./map";
 import {
   CELL,
+  WALL_H,
   battleSpots,
   THEMES,
   cellToScene,
@@ -10,7 +11,6 @@ import {
   facingToScreen,
   findPath,
   genDungeonVox,
-  isCutaway,
   pathDirs,
   sceneToCell,
   screenToFacing,
@@ -110,20 +110,6 @@ describe("screenToFacing / facingToScreen", () => {
   });
 });
 
-describe("isCutaway", () => {
-  it("手前の近くの壁だけ低くする（奥と横は低くしない）", () => {
-    expect(isCutaway(0, CELL, 0)).toBe(true);
-    expect(isCutaway(0, -CELL, 0)).toBe(false);
-    expect(isCutaway(CELL * 2, 0, 0)).toBe(false);
-    expect(isCutaway(0, CELL * 4, 0)).toBe(false);
-  });
-  it("回すと手前の向きも回る", () => {
-    // 90° 回すと、さっきの横が手前になる
-    const hits = [0, 2, 4, 6].map((d) => isCutaway(CELL, 0, d));
-    expect(hits.filter(Boolean)).toHaveLength(1);
-  });
-});
-
 describe("battleSpots", () => {
   it("どの向きでも、画面で主役が左・敵が右", () => {
     for (let dir = 0; dir < 8; dir++) {
@@ -168,11 +154,17 @@ describe("dungeonLayout", () => {
   it("罠は置かない（見えないまま）", () => {
     expect(L.items.some((i) => i.id.startsWith("TRAP"))).toBe(false);
   });
-  it("カットアウェイの壁は高い壁か低い壁のどちらか一方だけ出す", () => {
-    for (const w of L.items.filter((i) => i.id.startsWith("w"))) {
-      const low = L.items.find((i) => i.id === `l${w.id.slice(1)}`)!;
-      if (!w.hidden || !low.hidden) expect(!!w.hidden).not.toBe(!!low.hidden);
-    }
+  it("壁はどこも同じ高さ。主役が歩いても壁の出し消しは変わらない（12/6 にカットアウェイをやめた）", () => {
+    const walls = (l: typeof L) => l.items.filter((i) => i.src.startsWith("gen:dgn:wall:"));
+    expect(walls(L).every((w) => w.src === `gen:dgn:wall:${WALL_H}:0`)).toBe(true);
+    const sees = all(map);
+    const at = (x: number, y: number, dir: number) =>
+      walls(dungeonLayout({ ...scene, seen: sees, dir, hero: { ...scene.hero, ...cellToScene(map.n, x, y) } }))
+        .map((w) => `${w.id}:${!!w.hidden}`)
+        .join("|");
+    const base = at(map.x, map.y, 0);
+    for (let y = 0; y < map.n; y++)
+      for (let x = 0; x < map.n; x++) if (isOpen(map, x, y)) for (const d of [0, 2, 4, 6]) expect(at(x, y, d)).toBe(base);
   });
   it("開ける宝箱・正体を隠した影は、いつも置いて出し消しする（顔ぶれは変わらない）", () => {
     const ids = (l: typeof L) => l.items.filter((i) => /^(box|veil)\d$/.test(i.id));
@@ -324,7 +316,7 @@ describe("decorOf（飾り）", () => {
     const m = maps[2];
     const allSeen = new Set<string>();
     for (let y = 0; y < m.n; y++) for (let x = 0; x < m.n; x++) allSeen.add(cellKey(x, y));
-    const far = { ...cellToScene(m.n, 0, 0), face: 0, src: "/x.vox" }; // カットアウェイが効かない隅
+    const far = { ...cellToScene(m.n, 0, 0), face: 0, src: "/x.vox" };
     const ds = decorOf(m);
     const north = ds.findIndex((d) => d.kind === "torch" && d.wall![1] === d.cell[1] - 1); // 通路の北の壁（南を向く）
     if (north < 0) return;
