@@ -1,4 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
+import { Client } from "pg";
+import { E2E_DATABASE_URL } from "./env";
 
 // 初回訪問時の「はじめかたガイド」モーダルが出ていたら閉じる。
 // 閉じるとサーバーに記録され以降は自動表示されないが、テストの実行順に
@@ -144,6 +146,73 @@ test("ダンジョン: 潜行が始まり、迷路を歩くと何かが起きる
   expect(await atOf()).not.toEqual(start);
 });
 
+// スマホで舞台をタッチすると、そこまで自動で歩く。道の途中の罠（見えない出来事）を踏んだら、その先は歩かずに止まる。
+// 迷路は前のテストの潜行の続き（無ければ潜る）。罠の置き場所を決めるため、E2E 用 DB の潜行の状態を書き換える
+test.describe("スマホ", () => {
+  test.use({ viewport: { width: 375, height: 812 }, hasTouch: true, isMobile: true });
+  test("ダンジョン: タッチした所へ自動で歩き、途中の罠で止まる", async ({ page }) => {
+    await page.goto("/dungeon");
+    await closeTutorialIfShown(page);
+    const dive = page.getByRole("button", { name: /潜る/ });
+    const stage = page.locator("[data-stage-scene]");
+    await expect(dive.or(stage).first()).toBeVisible();
+    if (await dive.isVisible()) await dive.click();
+    await expect(stage).toBeVisible();
+
+    const db = new Client({ connectionString: E2E_DATABASE_URL });
+    await db.connect();
+    try {
+      const { rows } = await db.query(
+        `select r.id, r.state from "DungeonRun" r join "User" u on u.id = r."userId"
+         where u.email = 'engineer@sysnavi.co.jp' and r.status = 'ACTIVE' order by r."createdAt" desc limit 1`,
+      );
+      expect(rows.length).toBe(1);
+      const { id, state } = rows[0];
+      const plan = trapPlan(state.map.cells);
+      expect(plan).not.toBeNull();
+      const { from, path, trap } = plan!;
+      // 出来事は罠だけ・迷路は全部見えている・探索中に戻す
+      const all = state.map.cells.flatMap((r: string, y: number) => [...r].map((_, x) => `${x},${y}`));
+      const next = {
+        ...state,
+        phase: "EXPLORE",
+        foe: null,
+        logs: [],
+        map: { ...state.map, x: from[0], y: from[1], seen: all, events: { [trap.join(",")]: "TRAP" } },
+      };
+      await db.query(`update "DungeonRun" set state = $1 where id = $2`, [next, id]);
+
+      await page.reload();
+      await expect(stage).toBeVisible();
+      await expect(page.getByRole("button", { name: "上へ" })).toBeVisible();
+      await stage.scrollIntoViewIfNeeded();
+      const goal = path.at(-1)!;
+      const p = await page.evaluate(([x, y]) => {
+        const g = (window as unknown as { __dgn?: { screenOf: (x: number, y: number) => { x: number; y: number } | null } }).__dgn;
+        const cv = document.querySelector("[data-stage-scene]")!.getBoundingClientRect();
+        const s = g?.screenOf(x, y);
+        return s ? { x: cv.left + s.x, y: cv.top + s.y } : null;
+      }, goal);
+      expect(p).not.toBeNull();
+      await page.touchscreen.tap(p!.x, p!.y);
+
+      // 罠のマスで止まり、出来事の文が出る（行き先までは歩かない）
+      await expect(page.getByRole("button", { name: "▶ つぎへ" }).or(page.locator("div.max-h-\\[150px\\]").getByText(/./)).first()).toBeVisible();
+      await expect
+        .poll(() => page.evaluate(() => (window as unknown as { __dgn?: { at: number[]; walking: boolean } }).__dgn), { timeout: 10_000 })
+        .toMatchObject({ at: trap, walking: false });
+      const after = (await db.query(`select state from "DungeonRun" where id = $1`, [id])).rows[0]?.state;
+      if (after) {
+        // 罠で上の階へ戻されることもある（そのときは迷路ごと替わる）
+        if (after.floor === state.floor) expect([after.map.x, after.map.y]).toEqual(trap);
+        expect(after.phase).not.toBe("EXPLORE");
+      }
+    } finally {
+      await db.end();
+    }
+  });
+});
+
 // 一人称（/dungeon?fp）はしばらく残している（docs/design/dungeon-3d-plan.md の決定 6）。残している間に壊れないよう、
 // 一人称の舞台が出て、操作（すすむ・問いのパス・つぎへ）のどれかが出ることだけ見る。前のテストの潜行の続きのこともある
 test("ダンジョン: ?fp で一人称の迷路が出る", async ({ page }) => {
@@ -237,4 +306,41 @@ async function dungeonTarget(page: Page): Promise<{ x: number; y: number } | nul
     );
     return best;
   });
+}
+
+/**
+ * 罠を置く場所: 迷路の中で、出発のマス → 行き先が 4〜5 歩で、3 歩目が「通るしかない」マス（そこを塞ぐと行き先へ行けない）。
+ * スマホの舞台に入るよう、行き先は出発から横 2・縦 3 マス以内
+ */
+function trapPlan(cells: string[]): { from: [number, number]; path: [number, number][]; trap: [number, number] } | null {
+  const open = (x: number, y: number) => cells[y]?.[x] === ".";
+  const bfs = (from: [number, number], block?: string) => {
+    const prev = new Map<string, string>([[from.join(","), ""]]);
+    const q = [from];
+    while (q.length) {
+      const [x, y] = q.shift()!;
+      for (const [dx, dy] of [[0, -1], [1, 0], [0, 1], [-1, 0]]) {
+        const k = `${x + dx},${y + dy}`;
+        if (!open(x + dx, y + dy) || prev.has(k) || k === block) continue;
+        prev.set(k, `${x},${y}`);
+        q.push([x + dx, y + dy]);
+      }
+    }
+    return prev;
+  };
+  for (let y = 0; y < cells.length; y++)
+    for (let x = 0; x < cells.length; x++) {
+      if (!open(x, y)) continue;
+      const prev = bfs([x, y]);
+      for (const [k] of prev) {
+        const [tx, ty] = k.split(",").map(Number);
+        if (Math.abs(tx - x) > 2 || Math.abs(ty - y) > 3) continue;
+        const path: [number, number][] = [];
+        for (let c = k; c && c !== `${x},${y}`; c = prev.get(c)!) path.unshift(c.split(",").map(Number) as [number, number]);
+        if (path.length < 4 || path.length > 5) continue;
+        const trap = path[2];
+        if (!bfs([x, y], trap.join(",")).has(k)) return { from: [x, y], path, trap };
+      }
+    }
+  return null;
 }

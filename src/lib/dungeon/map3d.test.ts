@@ -12,9 +12,11 @@ import {
   findPath,
   genDungeonVox,
   pathDirs,
+  routeTo,
   sceneToCell,
   screenToFacing,
   steppedOnHidden,
+  tapGoal,
   themeOf,
 } from "./map3d";
 import { project } from "@/lib/stack/scene";
@@ -75,6 +77,48 @@ describe("findPath", () => {
   });
   it("壁はタップしても行けない", () => {
     expect(findPath(tiny, [1, 1], [2, 2], all(tiny))).toBeNull();
+  });
+});
+
+describe("routeTo", () => {
+  it("出来事を通らない道があれば、それで行き先まで", () => {
+    const p = routeTo(tiny, [1, 1], [5, 3], all(tiny), new Set(["5,1"]))!;
+    expect(p.at(-1)).toEqual([5, 3]);
+    expect(p.some(([x, y]) => x === 5 && y === 1)).toBe(false);
+  });
+  it("通らずに行けなければ、近い道の最初の出来事のマスまで（そこで止まる）", () => {
+    expect(routeTo(tiny, [1, 1], [5, 3], all(tiny), new Set(["5,1", "3,5"]))).toEqual([
+      [2, 1],
+      [3, 1],
+      [4, 1],
+      [5, 1],
+    ]);
+  });
+  it("今いるマスなら []・行けなければ null", () => {
+    expect(routeTo(tiny, [1, 1], [1, 1], all(tiny), new Set())).toEqual([]);
+    expect(routeTo(tiny, [1, 1], [2, 2], all(tiny), new Set())).toBeNull();
+  });
+});
+
+describe("tapGoal", () => {
+  const at = (x: number, y: number, dx = 0, dy = 0) => {
+    const c = cellToScene(tiny.n, x, y);
+    return { x: c.x + dx * CELL, y: c.y + dy * CELL };
+  };
+  it("歩ける見えたマスはそのまま", () => {
+    expect(tapGoal(tiny, all(tiny), at(3, 3, 0.2, -0.2))).toEqual([3, 3]);
+  });
+  it("壁を押したら、押した点にいちばん近いとなりの通路", () => {
+    expect(tapGoal(tiny, all(tiny), at(2, 2, -0.3, 0))).toEqual([1, 2]);
+    expect(tapGoal(tiny, all(tiny), at(2, 2, 0, -0.3))).toEqual([2, 1]);
+    expect(tapGoal(tiny, all(tiny), at(2, 2, 0.3, 0.3))).toEqual([3, 3]);
+  });
+  it("見えていないマスは行き先にしない（まわりにも見えたマスが無ければ null）", () => {
+    const seen = new Set(["1,1", "2,1"]);
+    expect(tapGoal(tiny, seen, at(1, 5))).toBeNull();
+    expect(tapGoal(tiny, seen, at(1, 3))).toBeNull();
+    // 見えたマスのとなりなら、見えたマスまで
+    expect(tapGoal(tiny, seen, at(1, 2, 0, 0.2))).toEqual([1, 1]);
   });
 });
 

@@ -1,5 +1,6 @@
 // タップで数マス歩く（見下ろし 3D のダンジョン）。1 マスずつ session.ts の doMove を呼び、
-// 出来事・壁・フェーズが変わった所で止める。サーバーへの往復を 1 回で済ませるため（docs/design/dungeon-3d-plan.md の段階 2）。
+// 出来事・壁・フェーズが変わった所で止める。1 マスずつ move を送るより往復を減らすため（docs/design/dungeon-3d-plan.md の段階 2）。
+// 画面（dungeon-stage.tsx）は道を 2 マスずつ送る（歩いている途中のタッチで行き先を変えられるように）。区切って送っても、まとめて送っても結果は同じ。
 // 判定は今までの 1 歩（doMove）と同じ。ここで新しい決まりは作らない。
 
 import { doMove, type DiveState } from "./session";

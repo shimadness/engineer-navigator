@@ -4,8 +4,9 @@
 // 方針: docs/design/dungeon-3d-plan.md。一人称（first-person-view.tsx）は ?fp でしばらく残す。
 //
 // - 歩く: 床・宝箱・影をタップ → 見たことのある通路を通ってそこまで（出来事のマスは通り抜けない）。十字ボタン・矢印キーで 1 マス。
-//   サーバーの返事を待たずに歩き出し（walk）、返ってきた「歩いたマス」に合わせて止める（settle）。罠のように
-//   こちらが知らない所で止まったら、そこまで戻す。
+//   壁・見えていない所を押したら、となりの見えた通路まで（map3d.ts の tapGoal）。行き先のマスに印。
+//   道は CHUNK マスずつサーバーへ送り（walk の send）、返事を待たずにそのマスへ歩き出す。サーバーが止めた所（出来事・罠）で止まり、
+//   こちらが先に歩きすぎていたらそこまで戻す。歩いている途中のタップは、送った所から先の道を差し替える（主役を押したら止まる）。
 // - 歩く間は React を通さない（StageControl.place で毎コマ主役を動かす）。並べ方を作り直すのはマスに着いたときだけ。
 // - 回す: ◀ ▶・横スワイプで 90° ずつ。十字ボタンは画面の上下左右のまま（回した向きで迷路の向きを読み替える）。
 // - 戦闘: 出会ったマスの上で、画面の左に主役・右に敵が向かい合い、そこへ寄る。
@@ -19,7 +20,7 @@ import { useTimeout } from "@/lib/hooks/use-timeout";
 import { ChestReveal } from "./chest-reveal";
 import { StageScene, type StageControl } from "@/components/stage-scene";
 import { AVATAR_VOX_PALETTE } from "@/components/pixel-avatar-data";
-import { DIRS, cellKey, isOpen, visibleFrom } from "@/lib/dungeon/map";
+import { DIRS, cellKey, isOpen, visibleFrom, type Facing } from "@/lib/dungeon/map";
 import {
   CELL,
   FLOOR_H,
@@ -28,10 +29,12 @@ import {
   dungeonLayout,
   faceOfFacing,
   facingToScreen,
-  findPath,
   genDungeonVox,
+  pathDirs,
+  routeTo,
   sceneToCell,
   screenToFacing,
+  tapGoal,
   themeOf,
 } from "@/lib/dungeon/map3d";
 import { enemyVoxSrc } from "@/lib/stack/assets";
@@ -57,14 +60,26 @@ const reducedMotion = () =>
 
 type Cell = [number, number];
 type ViewMap = NonNullable<DiveView["map"]>;
+/** 道の一部をサーバーへ送る。歩かせたマスの列と、そこで止まったか（出来事・階段）。失敗は null */
+export type WalkSend = (dirs: Facing[]) => Promise<{ walked: Cell[]; stop: boolean } | null>;
+
+/**
+ * 1 回に送るマス数。少ないほど歩いている途中のタップがすぐ効く（そのぶん往復が増える）。
+ * 次は「送ったマスを歩き終えるまでの残り時間 ≦ 1 往復の時間」になったら送る（先に送りすぎると、止めても数マス歩いてしまう）
+ */
+const CHUNK = 2;
+/** 1 往復の時間の見込み（ms）。最初はこの値で、歩くたびに測って直す */
+const RTT_GUESS = 300;
+const same = (a: Cell | undefined, b: Cell | undefined) => !!a && !!b && a[0] === b[0] && a[1] === b[1];
 
 export type DungeonStageHandle = {
   /** 画面の上・右・下・左へ 1 マス（十字ボタン）。long = 長押し（突き当たりか分かれ道まで） */
   step: (screen: 0 | 1 | 2 | 3, long?: boolean) => void;
-  /** サーバーの返事を待たずに、道に沿って歩き出す */
-  walk: (path: Cell[]) => void;
-  /** サーバーが歩かせたマスの列に合わせる。そこまで歩き終えたら resolve */
-  settle: (walked: Cell[]) => Promise<void>;
+  /**
+   * 道に沿って歩く。道は CHUNK マスずつ send でサーバーへ送り、返事を待たずに歩き出す。
+   * send は歩かせたマスの列と「止まった（出来事・階段）」を返す（失敗は null）。歩き終えたら resolve
+   */
+  walk: (path: Cell[], send: WalkSend, opts?: { mark?: boolean }) => Promise<void>;
   /** 主役の所へ寄りながら暗転する（階段を降りるとき） */
   leave: () => Promise<void>;
   /** 主役を笑わせて跳ねさせる */
@@ -87,8 +102,8 @@ export function DungeonStage(props: {
   chest?: NonNullable<BattleLog["chest"]>;
   /** 歩いてよいか（探索中で、文字送り・通信の最中でない） */
   canMove: boolean;
-  /** 歩く道が決まった（サーバーへ送る）。道は今いるマスを含まない */
-  onWalk: (path: Cell[]) => void;
+  /** 歩く道が決まった（サーバーへ送る）。道は今いるマスを含まない。tap = 舞台を押して決めた（行き先に印を出す） */
+  onWalk: (path: Cell[], tap: boolean) => void;
   /** 壁にぶつかった */
   onBump?: () => void;
   className?: string;
@@ -156,8 +171,15 @@ export function DungeonStage(props: {
     layoutRef.current = layout;
   });
 
+  // 出来事のマス（タップで歩く道はここを通り抜けない）
+  const stopAt = useMemo(
+    () => new Set(map.objects.filter((o) => o.kind !== "OPENED").map((o) => cellKey(o.x, o.y))),
+    [map.objects],
+  );
+
   // ---- 歩く（React を通さず、毎コマ主役を動かす） ----
   type Walk = {
+    /** 歩く道（歩き出す前のマスは含まない）。途中のタップで、送っていない所から先が差し替わる */
     path: Cell[];
     /** 次に向かうマスの番号 */
     i: number;
@@ -166,12 +188,19 @@ export function DungeonStage(props: {
     from: Cell;
     face: number;
     t0: number;
-    /** サーバーが歩かせた歩数（分かるまでは null = 道の最後まで歩く） */
-    limit: number | null;
-    resolve?: () => void;
+    /** サーバーが歩かせたマス数 */
+    sent: number;
+    /** 送って返事を待っているマス数（ここまでは先に歩き出す） */
+    flying: number;
+    /** もう送らない（道の終わり・出来事・失敗）。sent まで歩いたら終わり */
+    done: boolean;
+    resolve: () => void;
+    /** 次を送ってよくなったら呼ぶ（tick が毎コマ見る） */
+    wake?: () => void;
     raf: number;
   };
   const walkRef = useRef<Walk | null>(null);
+  const rttRef = useRef(RTT_GUESS);
   const atRef = useRef(at);
   useEffect(() => {
     atRef.current = at;
@@ -186,7 +215,7 @@ export function DungeonStage(props: {
     cancelAnimationFrame(w.raf);
     walkRef.current = null;
     setMark(undefined);
-    w.resolve?.();
+    w.resolve();
   };
   const arrive = (c: Cell, f: number) => {
     setAt(c);
@@ -196,11 +225,20 @@ export function DungeonStage(props: {
   const tick = (now: number) => {
     const w = walkRef.current;
     if (!w) return;
-    const end = w.limit ?? w.path.length;
-    if (w.i >= end) {
-      // 知っている所まで歩いた。返事が来ていれば終わり、まだなら立って待つ
+    if (w.done && w.i >= w.sent) {
+      // サーバーが歩かせた所まで来た。先に歩きすぎていたら（罠・失敗）そこへ戻す
+      const back = w.sent ? w.path[w.sent - 1] : w.start;
+      if (!same(back, w.from)) setAt(back);
+      stage.current?.place("hero", { ...cellToScene(n, back[0], back[1]), face: w.face, stepping: false });
+      finish(w);
+      return;
+    }
+    if (w.i >= w.sent + w.flying) {
+      // 送った所まで歩いた。返事（か次に送る分）を立って待つ
       stage.current?.place("hero", { ...cellToScene(n, w.from[0], w.from[1]), face: w.face, stepping: false });
-      if (w.limit !== null) finish(w);
+      w.t0 = now;
+      w.wake?.();
+      w.raf = requestAnimationFrame(tick);
       return;
     }
     const to = w.path[w.i];
@@ -216,34 +254,58 @@ export function DungeonStage(props: {
       w.i++;
       w.t0 = now;
     }
+    // 送ったマスを歩き終えるまでの残りが 1 往復ぶんを切ったら、次を送る
+    const left = (w.sent - w.i - 1) * STEP_MS + Math.max(0, STEP_MS - (now - w.t0));
+    if (w.wake && left <= rttRef.current + 60) w.wake();
     w.raf = requestAnimationFrame(tick);
   };
-  const startWalk = (path: Cell[]) => {
-    if (walkRef.current) finish(walkRef.current);
-    if (!path.length) return;
-    const here = atRef.current;
-    const w: Walk = { path, i: 0, start: here, from: here, face, t0: performance.now(), limit: null, raf: 0 };
-    walkRef.current = w;
-    if (path.length > 1) setMark(path[path.length - 1]);
-    w.raf = requestAnimationFrame(tick);
-  };
-  const settle = (walked: Cell[]) =>
-    new Promise<void>((resolve) => {
-      const w = walkRef.current;
-      if (!w) return resolve();
-      w.resolve = resolve;
-      const same = walked.every((c, i) => w.path[i]?.[0] === c[0] && w.path[i]?.[1] === c[1]);
-      if (!same || w.i > walked.length) {
-        // こちらの道と違う所で止まった（罠・ずれ・通信の失敗）: そこへ戻す
-        const back = walked.at(-1) ?? w.start;
-        setAt(back);
-        stage.current?.place("hero", { ...cellToScene(n, back[0], back[1]), face: w.face, stepping: false });
-        finish(w);
-        return;
+  /** 道を CHUNK マスずつ送る（1 本ずつ。同時には送らない）。2 本目からは tick が「そろそろ」と起こすまで待つ */
+  const drive = async (w: Walk, send: WalkSend) => {
+    while (walkRef.current === w && !w.done) {
+      if (w.sent > 0) {
+        await new Promise<void>((r) => (w.wake = r));
+        w.wake = undefined;
       }
-      w.limit = walked.length;
-      if (w.i >= w.limit) finish(w);
+      if (w.sent >= w.path.length) {
+        // 道を全部送った。着くまでは途中のタップで道が延びることがある
+        if (w.i >= w.sent) w.done = true;
+        continue;
+      }
+      const chunk = w.path.slice(w.sent, w.sent + CHUNK);
+      w.flying = chunk.length;
+      const t = performance.now();
+      const r = await send(pathDirs(w.sent ? w.path[w.sent - 1] : w.start, chunk));
+      rttRef.current = rttRef.current * 0.6 + (performance.now() - t) * 0.4;
+      w.flying = 0;
+      let ok = 0;
+      while (r && ok < chunk.length && same(r.walked[ok], chunk[ok])) ok++;
+      w.sent += ok;
+      if (!r || r.stop || ok < chunk.length) w.done = true;
+    }
+  };
+  const startWalk = (path: Cell[], send: WalkSend, opts?: { mark?: boolean }) =>
+    new Promise<void>((resolve) => {
+      if (walkRef.current) finish(walkRef.current);
+      if (!path.length) return resolve();
+      const here = atRef.current;
+      const mark = !!opts?.mark || path.length > 1;
+      const w: Walk = { path, i: 0, start: here, from: here, face, t0: performance.now(), sent: 0, flying: 0, done: false, resolve, raf: 0 };
+      walkRef.current = w;
+      if (mark) setMark(path[path.length - 1]);
+      w.raf = requestAnimationFrame(tick);
+      void drive(w, send);
     });
+  /** 歩いている途中のタップ: 送った所から先を target への道に差し替える。"stop"（主役・主役のいるマス）なら、送った所で止まる */
+  const reroute = (w: Walk, target: Cell | "stop") => {
+    if (w.done) return;
+    const keep = w.sent + w.flying;
+    const kept = w.path.slice(0, keep);
+    const end = keep ? w.path[keep - 1] : w.start;
+    const tail = target === "stop" || same(target, atRef.current) ? [] : routeTo(map, end, target, seen, stopAt);
+    if (!tail) return;
+    w.path = [...kept, ...tail];
+    setMark(w.path.at(-1));
+  };
 
   // ---- 跳ねる・ガタつく（物を並べ方の位置から少し浮かせる。React を通さない） ----
   const fxRaf = useRef(new Map<string, number>());
@@ -335,17 +397,13 @@ export function DungeonStage(props: {
   }, [opening]);
 
   // ---- タップ・十字ボタン ----
-  const stopAt = useMemo(
-    () => new Set(map.objects.filter((o) => o.kind !== "OPENED").map((o) => cellKey(o.x, o.y))),
-    [map.objects],
-  );
-  const goTo = (target: Cell) => {
-    if (!canMove || walkRef.current) return;
-    // 出来事を通らない道があればそれを、無ければ近い道で出来事の所まで（サーバーもそこで止まる）
-    const path = findPath(map, atRef.current, target, seen, stopAt) ?? findPath(map, atRef.current, target, seen);
-    if (!path?.length) return;
-    const stop = path.findIndex(([x, y]) => stopAt.has(cellKey(x, y)));
-    onWalk(stop >= 0 ? path.slice(0, stop + 1) : path);
+  /** 押した所へ歩く。行き先が無い（壁・見えていない所の奥）ときは何もしない */
+  const goTo = (target: Cell | null) => {
+    if (!target) return;
+    if (walkRef.current) return reroute(walkRef.current, target);
+    if (!canMove) return;
+    const path = routeTo(map, atRef.current, target, seen, stopAt);
+    if (path?.length) onWalk(path, true);
   };
   const step = (screen: 0 | 1 | 2 | 3, long = false) => {
     if (!canMove || walkRef.current) return;
@@ -367,13 +425,12 @@ export function DungeonStage(props: {
       const side = DIRS.some(([sx, sy], i) => i !== f && (i + 2) % 4 !== f && isOpen(map, x + sx, y + sy));
       if (side) break;
     } while (isOpen(map, x + dx, y + dy) && path.length < 20);
-    onWalk(path);
+    onWalk(path, false);
   };
 
   useImperativeHandle(ref, () => ({
     step,
     walk: startWalk,
-    settle,
     leave: async () => {
       const p = cellToScene(n, atRef.current[0], atRef.current[1]);
       await stage.current?.fly({ ...p, z: FLOOR_H }, "in");
@@ -428,10 +485,14 @@ export function DungeonStage(props: {
         intro={{ ...here, z: FLOOR_H }}
         className="h-full w-full"
         onTurn={setDir}
-        onGroundTap={(p) => goTo(sceneToCell(n, p.x, p.y))}
+        onGroundTap={(p) => goTo(tapGoal(map, seen, p))}
         onItemTap={(id) => {
           const it = layout.items.find((i) => i.id === id);
           if (it) goTo(sceneToCell(n, it.x, it.y));
+        }}
+        // 歩いている主役を押したら止まる（送った所まで歩いて止まる）
+        onActorTap={(id) => {
+          if (id === "hero" && walkRef.current) reroute(walkRef.current, "stop");
         }}
       >
         <Automap map={map} seen={seen} at={at} dir={dir} />

@@ -109,6 +109,49 @@ export function findPath(
   return null;
 }
 
+/**
+ * to までの歩く道。出来事を通らない道があればそれを、無ければ近い道で最初の出来事のマスまで（サーバーもそこで止まる）。
+ * 行けなければ null、今いるマスなら []
+ */
+export function routeTo(
+  map: Pick<FloorMap, "n" | "cells">,
+  from: [number, number],
+  to: [number, number],
+  seen: Set<string>,
+  stopAt: Set<string>,
+): [number, number][] | null {
+  const path = findPath(map, from, to, seen, stopAt) ?? findPath(map, from, to, seen);
+  if (!path) return null;
+  const stop = path.findIndex(([x, y]) => stopAt.has(cellKey(x, y)));
+  return stop >= 0 ? path.slice(0, stop + 1) : path;
+}
+
+/**
+ * 床のタップ（場面の点）→ 行き先のマス。歩ける見えたマスならそこ。壁・見えていない所なら、まわり 1 マス（斜めも）の
+ * 歩ける見えたマスのうち、押した点にいちばん近い所（壁の上を押しても、となりの通路へ行ける）。どれも無ければ null
+ */
+export function tapGoal(
+  map: Pick<FloorMap, "n" | "cells">,
+  seen: Set<string>,
+  p: { x: number; y: number },
+): [number, number] | null {
+  const [cx, cy] = sceneToCell(map.n, p.x, p.y);
+  const ok = (x: number, y: number) => isOpen(map, x, y) && seen.has(cellKey(x, y));
+  if (ok(cx, cy)) return [cx, cy];
+  let best: [number, number] | null = null,
+    bd = Infinity;
+  for (let dy = -1; dy <= 1; dy++)
+    for (let dx = -1; dx <= 1; dx++) {
+      const x = cx + dx,
+        y = cy + dy;
+      if (!ok(x, y)) continue;
+      const c = cellToScene(map.n, x, y);
+      const d = Math.hypot(c.x - p.x, c.y - p.y);
+      if (d < bd) [best, bd] = [[x, y], d];
+    }
+  return best;
+}
+
 /** 道（マスの列）→ 1 歩ごとの向き */
 export function pathDirs(from: [number, number], path: [number, number][]): Facing[] {
   const out: Facing[] = [];

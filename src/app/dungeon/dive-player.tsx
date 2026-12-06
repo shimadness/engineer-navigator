@@ -21,7 +21,7 @@ import type { Choice } from "@/lib/dungeon/session";
 import type { Facing } from "@/lib/dungeon/map";
 import { FirstPersonView } from "./first-person-view";
 import { DungeonStage, type DungeonStageHandle } from "./dungeon-stage";
-import { pathDirs, steppedOnHidden } from "@/lib/dungeon/map3d";
+import { steppedOnHidden } from "@/lib/dungeon/map3d";
 import { ChestReveal } from "./chest-reveal";
 import { useDungeonBgm, DungeonBgmToggle } from "./bgm";
 
@@ -325,29 +325,40 @@ export function DivePlayer(props: {
   };
 
   // --- 見下ろし 3D: タップ・十字ボタンで歩く ---
-  // サーバーの返事を待たずに歩き出し、返ってきた「歩いたマス」に合わせて止めてから状態を取り込む（1 往復）
-  const walk = async (path: [number, number][]) => {
-    if (busy || !view?.map || !path.length) return;
-    const dirs = pathDirs([view.map.x, view.map.y], path);
-    if (!dirs.length) return;
+  // 舞台が道を数マスずつ送ってくる（1 本ずつ。同時には送らない）。歩き終えたら最後の状態を取り込む。
+  // 途中で出た一言は、最後のマスで何も出なければ残す（walkPath と同じ見え方）
+  const walk = async (path: [number, number][], tap: boolean) => {
+    if (busy || !view?.map || !path.length || !stageRef.current) return;
+    const runId = view.runId;
     setBusy(true);
     setError(null);
-    stageRef.current?.walk(path);
-    try {
-      const r = await act(view.runId, { type: "path", dirs });
-      if (!r.ok) {
-        await stageRef.current?.settle([]);
-        setError(r.error);
-        return;
-      }
-      await stageRef.current?.settle(r.walked ?? []);
-      if (!r.noop) apply(r.view);
-    } catch {
-      await stageRef.current?.settle([]);
-      setError("うまく つながらなかった。もういちど。");
-    } finally {
-      setBusy(false);
-    }
+    let last: DiveView | null = null;
+    let stroll: BattleLog[] = [];
+    let failed: string | null = null;
+    await stageRef.current.walk(
+      path,
+      async (dirs) => {
+        try {
+          const r = await act(runId, { type: "path", dirs });
+          if (!r.ok) {
+            failed = r.error;
+            return null;
+          }
+          if (r.noop) return { walked: [], stop: true };
+          last = r.view;
+          if (r.view.logs.length) stroll = r.view.logs;
+          return { walked: r.walked ?? [], stop: r.view.phase !== "EXPLORE" };
+        } catch {
+          failed = "うまく つながらなかった。もういちど。";
+          return null;
+        }
+      },
+      { mark: tap },
+    );
+    const v = last as DiveView | null;
+    if (v) apply(v.phase === "EXPLORE" && !v.logs.length && stroll.length ? { ...v, logs: stroll } : v);
+    if (failed) setError(failed);
+    setBusy(false);
   };
   /** 十字ボタンの長押し: 押してすぐ 1 歩、そのまま押していれば突き当たり（分かれ道）まで */
   const { schedule } = useTimeout();

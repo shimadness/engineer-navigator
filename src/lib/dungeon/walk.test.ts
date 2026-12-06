@@ -70,6 +70,36 @@ describe("walkPath", () => {
     expect(state.phase).not.toBe("EXPLORE");
   });
 
+  it("数マスずつ区切って送っても、まとめて歩いたときと同じ（歩いている途中のタップで区切る）", () => {
+    for (const seed of [1, 3, 7, 11]) {
+      const st = exploring(seed);
+      const m = st.map!;
+      // 出来事をよけずに、入口からいちばん遠いマスへ（途中の出来事で止まることもある）
+      let best: [number, number][] = [];
+      for (let y = 0; y < m.n; y++)
+        for (let x = 0; x < m.n; x++) {
+          const p = isOpen(m, x, y) ? findPath(m, [m.x, m.y], [x, y], allCells(m)) : null;
+          if (p && p.length > best.length) best = p;
+        }
+      const dirs = pathDirs([m.x, m.y], best);
+      const whole = walkPath(st, dirs, seeded(seed));
+      let cur = st;
+      const walked: [number, number][] = [];
+      const r = seeded(seed);
+      for (let i = 0; i < dirs.length && cur.phase === "EXPLORE"; i += 2) {
+        const part = walkPath(cur, dirs.slice(i, i + 2), r);
+        cur = part.state;
+        walked.push(...part.walked);
+        if (part.walked.length < dirs.slice(i, i + 2).length) break;
+      }
+      expect(walked).toEqual(whole.walked);
+      expect(cur.phase).toBe(whole.state.phase);
+      expect([cur.map!.x, cur.map!.y]).toEqual([whole.state.map!.x, whole.state.map!.y]);
+      expect(cur.hp).toBe(whole.state.hp);
+      expect(cur.map!.events).toEqual(whole.state.map!.events);
+    }
+  });
+
   it("壁に当たったら止まる", () => {
     const st = exploring(1);
     const m = st.map!;
