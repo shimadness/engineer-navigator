@@ -273,8 +273,8 @@ export function StageScene(props: {
   layout: StageLayout;
   className?: string;
   children?: ReactNode;
-  /** キャラをタップしたとき */
-  onActorTap?: (id: string) => void;
+  /** キャラをタップしたとき。floor は指の下の床の点（場面の座標。キャラの頭が奥のマスにかかっているときに使う） */
+  onActorTap?: (id: string, floor: { x: number; y: number }) => void;
   /** タップできる物（item.tap）をタップしたとき */
   onItemTap?: (id: string) => void;
   /** 動かせる物（movable）を指で引きずったとき */
@@ -1178,14 +1178,12 @@ export function StageScene(props: {
       // キャラは陰に入っていても（シルエットの上でも）タップできる
       const hit = actorAt(x, y);
       if (hit && !still) smileUntil.set(hit, performance.now() + 1200);
-      if (hit) cbRef.current.onActorTap?.(hit);
+      const r = cv.getBoundingClientRect();
+      if (hit) cbRef.current.onActorTap?.(hit, dragToRef.current(r.left + x, r.top + y));
       else {
         const item = tapAt(x, y);
         if (item) cbRef.current.onItemTap?.(item);
-        else if (cbRef.current.onGroundTap) {
-          const r = cv.getBoundingClientRect();
-          cbRef.current.onGroundTap(dragToRef.current(r.left + x, r.top + y));
-        }
+        else if (cbRef.current.onGroundTap) cbRef.current.onGroundTap(dragToRef.current(r.left + x, r.top + y));
       }
       if (still) redraw();
     };

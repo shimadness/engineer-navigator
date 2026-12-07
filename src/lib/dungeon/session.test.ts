@@ -9,6 +9,7 @@ import {
   enterFloor,
   needsQuestion,
   resolveCell,
+  resumeFromEvent,
   DESCEND_DEPTH,
   MAX_FLOORS,
   type DiveState,
@@ -215,6 +216,20 @@ describe("doNext / doChoice", () => {
     const st = doNext(exploring({ bossDefeated: true, phase: "EVENT" } as Partial<DiveState>));
     expect(st.phase).toBe("EXPLORE");
     expect(st.ending).toBeNull();
+  });
+
+  it("結果を読んでいる間に歩く・帰る: 探索に戻してから受ける（つぎへ を押したのと同じ）", () => {
+    const ev = { ...exploring({ hp: 50 }), phase: "EVENT" as const, logs: [{ text: "罠だ" }] };
+    const back = resumeFromEvent(ev);
+    expect(back).toEqual(doNext(ev));
+    expect(back.phase).toBe("EXPLORE");
+    // 帰る: 探索中と同じく END（escaped）
+    expect(doChoice(back, "leave", seeded(1)).ending).toBe("escaped");
+    // 戦闘・階段・探索中は触らない
+    for (const phase of ["BATTLE", "CHOICE", "EXPLORE", "END"] as const) {
+      const st = { ...ev, phase };
+      expect(resumeFromEvent(st)).toBe(st);
+    }
   });
 
   it("階段で降りると floor+1・depth+2 で新しい迷路に入る", () => {

@@ -304,6 +304,24 @@ export function DivePlayer(props: {
     setQueue(rest);
   };
 
+  /**
+   * 結果を読んでいる（EVENT）ところで次の操作が来た → 結果を閉じて探索に戻す（「つぎへ」ボタンは無い）。
+   * 文字送りの残りは最後まで出して欄に残す。サーバーへは送らない（次の歩く・帰るが「つぎへ」を兼ねる。
+   * session-actions.ts の resumeFromEvent）。閉じたら true
+   */
+  const resume = () => {
+    if (busy || view?.phase !== "EVENT") return false;
+    if (queue.length) {
+      typeRef.current++;
+      runningRef.current = false;
+      setShown((s) => [...s, ...queue]);
+      setQueue([]);
+    }
+    setTyping(null);
+    setView((v) => (v && v.phase === "EVENT" ? { ...v, phase: "EXPLORE" } : v));
+    return true;
+  };
+
   const send = async (
     fn: () => Promise<{ ok: true; view: DiveView; noop?: boolean } | { ok: false; error: string }>
   ) => {
@@ -387,6 +405,7 @@ export function DivePlayer(props: {
     send(() => act(view!.runId, { type: "battle", command }));
   const answer = (choiceIndex: number) =>
     send(() => act(view!.runId, { type: "answer", choiceIndex }));
+  // 出発（INTRO・迷路の無い古い潜行）だけ。結果（EVENT）は次の操作で閉じる（resume）
   const next = () => send(() => act(view!.runId, { type: "next" }));
   const choose = (choice: Choice) =>
     send(async () => {
@@ -398,13 +417,17 @@ export function DivePlayer(props: {
       return act(view!.runId, { type: "choice", choice });
     });
   const turn = (d: -1 | 1) => {
+    resume();
     buzz(8);
     setFacing(((facing + d + 4) % 4) as Facing);
   };
-  const step = (sign: 1 | -1) =>
-    send(() =>
+  const step = (sign: 1 | -1) => {
+    // 結果を読んでいる間に押しても、そのまま歩く（サーバーが EVENT を閉じてから歩かせる）
+    resume();
+    return send(() =>
       act(view!.runId, { type: "move", dir: ((facing + (sign < 0 ? 2 : 0)) % 4) as Facing, facing })
     );
+  };
 
   // 「すすむ」長押しで歩き続ける。間隔ごとに最新の step を呼ぶ（busy 中は send が弾くので詰まらない）
   const stepRef = useRef(step);
@@ -463,8 +486,10 @@ export function DivePlayer(props: {
   // 探索フェーズのあいだは矢印キーのデフォルト（ページスクロール）を常に止める。
   // 以前は「動ける瞬間」だけリスナーを付けていたので、サーバー往復中や文字送り中に
   // 押した矢印がブラウザに渡ってページが上下に滑っていた。
-  const inExplore = view?.phase === "EXPLORE";
-  const exploring = inExplore && queue.length === 0 && typing === null && !busy;
+  // 結果を読んでいる間（EVENT）も探索と同じ操作を受ける（押したら結果を閉じてそのまま歩く）
+  const inExplore = view?.phase === "EXPLORE" || view?.phase === "EVENT";
+  const exploring = view?.phase === "EXPLORE" && queue.length === 0 && typing === null && !busy;
+  const reading = view?.phase === "EVENT" && !busy;
   useEffect(() => {
     if (!inExplore) return;
     const onKey = (e: KeyboardEvent) => {
@@ -472,12 +497,18 @@ export function DivePlayer(props: {
       if (tag === "INPUT" || tag === "TEXTAREA") return;
       if (e.metaKey || e.ctrlKey || e.altKey) return;
       const k = e.key.toLowerCase();
+      // 結果を読んでいる間の Enter・スペースは、結果を閉じるだけ（ボタンの上なら、そのボタンに任せる）
+      if (reading && (k === "enter" || k === " ") && tag !== "BUTTON" && tag !== "A") {
+        e.preventDefault();
+        resume();
+        return;
+      }
       const isNav = k === "arrowup" || k === "arrowdown" || k === "arrowleft" || k === "arrowright" || k === "w" || k === "a" || k === "s" || k === "d";
       if (!isNav) return;
       e.preventDefault();
-      if (!exploring) return;
+      if (!exploring && !reading) return;
       if (!fp) {
-        // 見下ろし: 画面の上下左右へ 1 マス（回した向きは舞台が読み替える）
+        // 見下ろし: 画面の上下左右へ 1 マス（回した向きは舞台が読み替える。結果を読んでいる間は舞台が閉じてから歩く）
         const screen = k === "arrowup" || k === "w" ? 0 : k === "arrowright" || k === "d" ? 1 : k === "arrowdown" || k === "s" ? 2 : 3;
         stageRef.current?.step(screen);
         return;
@@ -490,7 +521,7 @@ export function DivePlayer(props: {
     addEventListener("keydown", onKey);
     return () => removeEventListener("keydown", onKey);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [inExplore, exploring, facing, view?.runId, fp]);
+  }, [inExplore, exploring, reading, facing, view?.runId, fp]);
 
   // 決着したらファンファーレ
   useEffect(() => {
@@ -572,7 +603,8 @@ export function DivePlayer(props: {
 );
 
   return (
-    <div className="space-y-3">
+    // data-phase: 撮影・E2E が「探索中か・結果を読んでいるか」を見る（十字ボタンはどちらでも出ている）
+    <div className="space-y-3" data-phase={v.phase}>
       {/* ステータス */}
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg border-2 border-line8 bg-surface px-3 py-2">
         <span className="font-pixel text-[11px] tracking-wide text-royal2">
@@ -603,6 +635,7 @@ export function DivePlayer(props: {
           foe={v.phase === "BATTLE" && v.foe ? { sprite: v.foe.sprite, boss: v.foe.boss } : null}
           chest={chest}
           canMove={exploring}
+          onResume={resume}
           onWalk={walk}
           onBump={() => buzz(40)}
           className={`mx-auto w-full overflow-hidden rounded-lg border-2 border-line8 bg-[#0b1130] sm:aspect-[4/3] sm:max-w-[calc(min(52dvh,520px)*4/3)] ${
@@ -638,7 +671,8 @@ export function DivePlayer(props: {
       {/* メッセージ（クリックで進む） */}
       <div
         ref={logRef}
-        onClick={skipTyping}
+        // 文字送りの途中なら 1 行ずつ飛ばす。出し終えた結果（EVENT）は押すと閉じる
+        onClick={() => (typingDone ? resume() : skipTyping())}
         className="max-h-[150px] min-h-[72px] space-y-1 overflow-y-auto rounded-lg border-2 border-line8 bg-win px-3 py-2 text-[12.5px] leading-relaxed"
       >
         {shown.map((l, i) => (
@@ -763,7 +797,7 @@ export function DivePlayer(props: {
             </button>
           </div>
         </div>
-      ) : v.phase === "EXPLORE" && !fp ? (
+      ) : (v.phase === "EXPLORE" || v.phase === "EVENT") && !fp ? (
         // 見下ろし: 床をタップして歩くのが主。十字ボタン（画面の上下左右・長押しで突き当たりまで）を右に、出口を左に
         <div className="flex items-end justify-between gap-3 select-none [touch-action:manipulation]">
           <div className="pb-1">{exitButton}</div>
@@ -794,7 +828,7 @@ export function DivePlayer(props: {
             ))}
           </div>
         </div>
-      ) : v.phase === "EXPLORE" ? (
+      ) : v.phase === "EXPLORE" || v.phase === "EVENT" ? (
         // 操作パッド。いちばん押す「すすむ」を横幅いっぱいの太いバーに、回転は両脇の曲がり矢印。
         // 後退と出口は 2 段目に小さく、出口は確認を挟む（潜行が終わる危険ボタン）
         <div className="space-y-2 select-none [touch-action:manipulation]">
@@ -900,6 +934,7 @@ export function DivePlayer(props: {
           </a>
         </div>
       ) : (
+        // 出発（INTRO）は迷路が無いことがある古い潜行だけ。ふつうは出ない
         <button onClick={next} disabled={busy} className="btn8 btn8-start w-full py-2 text-[12.5px] disabled:opacity-50">
           ▶ つぎへ
         </button>

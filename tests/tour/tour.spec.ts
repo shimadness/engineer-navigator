@@ -295,7 +295,6 @@ tour("dungeon", "ダンジョン: 潜行が始まり、迷路を歩くと何か�
   // 見えている行き先（出来事を先に）をタップして歩く。出来事のマスで止まる
   const anyNext = page
     .getByRole("button", { name: /パス/ })
-    .or(page.getByRole("button", { name: "▶ つぎへ" }))
     .or(page.getByRole("button", { name: "とじる" }));
   const atOf = () => page.evaluate(() => (window as unknown as { __dgn?: { at: [number, number] } }).__dgn?.at);
   const start = await atOf();

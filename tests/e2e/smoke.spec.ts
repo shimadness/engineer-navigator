@@ -106,7 +106,7 @@ test("ウェルカム: 公開ページが表示される @mobile", async ({ page
 
 // ダンジョン（見下ろしの迷路を歩く＋問いに答えて倒す）: 潜行が始まり、迷路を歩けることを確認する。
 // 最初の一歩の先は抽選（初回は入口の隣が宝箱で確定）なので、数手進めたあとは
-// 「十字キー か 問いのパス か つぎへ か とじる」のどれかが見えればよい、という緩い確認に留める。
+// 「十字キー か 問いのパス か とじる」のどれかが見えればよい、という緩い確認に留める。
 test("ダンジョン: 潜行が始まり、迷路を歩くと何かが起きる", async ({ page }) => {
   await page.goto("/dungeon");
   await closeTutorialIfShown(page);
@@ -127,7 +127,6 @@ test("ダンジョン: 潜行が始まり、迷路を歩くと何かが起きる
   // 見えている行き先（出来事を先に）をタップして歩く。出来事のマスで止まる
   const anyNext = page
     .getByRole("button", { name: /パス/ })
-    .or(page.getByRole("button", { name: "▶ つぎへ" }))
     .or(page.getByRole("button", { name: "とじる" }));
   const atOf = () => page.evaluate(() => (window as unknown as { __dgn?: { at: [number, number] } }).__dgn?.at);
   const start = await atOf();
@@ -197,7 +196,7 @@ test.describe("スマホ", () => {
       await page.touchscreen.tap(p!.x, p!.y);
 
       // 罠のマスで止まり、出来事の文が出る（行き先までは歩かない）
-      await expect(page.getByRole("button", { name: "▶ つぎへ" }).or(page.locator("div.max-h-\\[150px\\]").getByText(/./)).first()).toBeVisible();
+      await expect(page.locator("div.max-h-\\[150px\\]").getByText(/./).first()).toBeVisible();
       await expect
         .poll(() => page.evaluate(() => (window as unknown as { __dgn?: { at: number[]; walking: boolean } }).__dgn), { timeout: 10_000 })
         .toMatchObject({ at: trap, walking: false });
@@ -211,10 +210,82 @@ test.describe("スマホ", () => {
       await db.end();
     }
   });
+
+  // 結果（罠の文）が出ている間にマップをタッチしたら、結果を閉じてそのまま歩き出す（「つぎへ」は無い。1 回で歩く）
+  test("ダンジョン: 結果が出ている間にマップをタッチすると、そのまま歩き出す", async ({ page }) => {
+    await page.goto("/dungeon");
+    await closeTutorialIfShown(page);
+    const dive = page.getByRole("button", { name: /潜る/ });
+    const stage = page.locator("[data-stage-scene]");
+    await expect(dive.or(stage).first()).toBeVisible();
+    if (await dive.isVisible()) await dive.click();
+    await expect(stage).toBeVisible();
+
+    const db = new Client({ connectionString: E2E_DATABASE_URL });
+    await db.connect();
+    try {
+      const { rows } = await db.query(
+        `select r.id, r.state from "DungeonRun" r join "User" u on u.id = r."userId"
+         where u.email = 'engineer@sysnavi.co.jp' and r.status = 'ACTIVE' order by r."createdAt" desc limit 1`,
+      );
+      expect(rows.length).toBe(1);
+      const { id, state } = rows[0];
+      const plan = trapPlan(state.map.cells);
+      expect(plan).not.toBeNull();
+      const { from, path, trap } = plan!;
+      const all = state.map.cells.flatMap((r: string, y: number) => [...r].map((_, x) => `${x},${y}`));
+      await db.query(`update "DungeonRun" set state = $1 where id = $2`, [
+        {
+          ...state,
+          phase: "EXPLORE",
+          foe: null,
+          logs: [],
+          hp: state.maxHp,
+          map: { ...state.map, x: from[0], y: from[1], seen: all, events: { [trap.join(",")]: "TRAP" } },
+        },
+        id,
+      ]);
+      await page.reload();
+      await expect(stage).toBeVisible();
+      await stage.scrollIntoViewIfNeeded();
+      const goal = path.at(-1)!;
+      const dgn = () => page.evaluate(() => (window as unknown as { __dgn?: { at: number[]; walking: boolean } }).__dgn);
+      const tapCell = async ([x, y]: number[]) => {
+        const p = await page.evaluate(([x, y]) => {
+          const g = (window as unknown as { __dgn?: { screenOf: (x: number, y: number) => { x: number; y: number } | null } }).__dgn;
+          const cv = document.querySelector("[data-stage-scene]")!.getBoundingClientRect();
+          const s = g?.screenOf(x, y);
+          return s ? { x: cv.left + s.x, y: cv.top + s.y } : null;
+        }, [x, y]);
+        expect(p).not.toBeNull();
+        await page.touchscreen.tap(p!.x, p!.y);
+      };
+
+      // 罠で止まり、結果を読んでいるところ（文が出ている）
+      await tapCell(goal);
+      await expect(page.locator('[data-phase="EVENT"]')).toBeVisible();
+      await expect.poll(dgn, { timeout: 10_000 }).toMatchObject({ at: trap, walking: false });
+      const log = page.locator("div.max-h-\\[150px\\]");
+      await expect(log.getByText(/./).first()).toBeVisible();
+      await page.waitForTimeout(300); // 罠で跳ねる・揺れるのが落ち着くまで（画面の位置を読むため）
+
+      // 結果が出ている間に行き先をタッチ → 1 回で歩き出し、行き先まで着く
+      await tapCell(goal);
+      await expect.poll(dgn, { timeout: 10_000 }).toMatchObject({ at: goal, walking: false });
+      await expect(page.locator('[data-phase="EXPLORE"]')).toBeVisible();
+      // 結果の文は消さずに残っている（文字送りの途中で押しても、残りを最後まで出して残す）
+      await expect(log).toContainText("いやな よかんが する。");
+      const after = (await db.query(`select state from "DungeonRun" where id = $1`, [id])).rows[0]?.state;
+      expect(after.phase).toBe("EXPLORE");
+      expect([after.map.x, after.map.y]).toEqual(goal);
+    } finally {
+      await db.end();
+    }
+  });
 });
 
 // 一人称（/dungeon?fp）はしばらく残している（docs/design/dungeon-3d-plan.md の決定 6）。残している間に壊れないよう、
-// 一人称の舞台が出て、操作（すすむ・問いのパス・つぎへ）のどれかが出ることだけ見る。前のテストの潜行の続きのこともある
+// 一人称の舞台が出て、操作（すすむ・問いのパス）のどれかが出ることだけ見る。前のテストの潜行の続きのこともある
 test("ダンジョン: ?fp で一人称の迷路が出る", async ({ page }) => {
   await page.goto("/dungeon?fp");
   await closeTutorialIfShown(page);
@@ -224,8 +295,7 @@ test("ダンジョン: ?fp で一人称の迷路が出る", async ({ page }) => 
   if (await dive.isVisible()) await dive.click();
   const any = page
     .getByRole("button", { name: "進む" })
-    .or(page.getByRole("button", { name: /パス/ }))
-    .or(page.getByRole("button", { name: "▶ つぎへ" }));
+    .or(page.getByRole("button", { name: /パス/ }));
   const log = page.locator("div.max-h-\\[150px\\]");
   for (let i = 0; i < 8 && !(await any.first().isVisible()); i++) {
     await log.click();

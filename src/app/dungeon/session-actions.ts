@@ -29,6 +29,7 @@ import {
   doChoice,
   doMove,
   doNext,
+  resumeFromEvent,
   finishDive,
   MAX_FLOORS,
   type Choice,
@@ -336,6 +337,11 @@ export async function act(
 
   let state = normalizeState(run.state);
   let walked: [number, number][] | undefined;
+
+  // 結果を読んでいる間（EVENT）に歩いた・帰った: 「つぎへ」を挟んでから受ける（画面に「つぎへ」は無い）
+  if (action.type === "move" || action.type === "path" || (action.type === "choice" && action.choice === "leave")) {
+    state = resumeFromEvent(state);
+  }
 
   // フェーズと行動の整合はサーバーが判定する（不正な組み合わせは黙って無視）
   if (action.type === "answer" && state.phase === "BATTLE" && state.foe?.question) {

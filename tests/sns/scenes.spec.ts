@@ -119,8 +119,9 @@ const SCENES: Record<SnsSceneId, Scene> = {
       await expect(page.getByRole("heading", { name: "ダンジョン" })).toBeVisible();
       await page.getByRole("button", { name: /潜る/ }).click();
       await expect(page.getByText(/地下\d+階/).first()).toBeVisible();
-      // メッセージ送り→十字ボタンが出るまで（tests/tour/tour.spec.ts の dungeon と同じ手順）
-      const up = page.getByRole("button", { name: "上へ" });
+      // メッセージ送り→探索に戻るまで（tests/tour/tour.spec.ts の dungeon と同じ手順）。
+      // 結果を読んでいる間（EVENT）も十字ボタンは出ているので、探索中かは data-phase で見る
+      const up = page.locator('[data-phase="EXPLORE"]').getByRole("button", { name: "上へ" });
       const log = page.locator("div.max-h-\\[150px\\]");
       for (let i = 0; i < 8 && !(await up.isVisible()); i++) {
         await log.click();

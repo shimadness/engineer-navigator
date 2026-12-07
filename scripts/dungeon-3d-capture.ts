@@ -74,15 +74,13 @@ async function closeGuide(page: Page) {
 
 const logBox = (page: Page) => page.locator("div.max-h-\\[150px\\]");
 
-/** 探索に戻るまで、文字送り・つぎへ・問い（いちばん上の答え）を進める */
+/** 探索に戻るまで、文字送り・問い（いちばん上の答え）を進める。結果（EVENT）は文の欄を押すと閉じる */
 async function toExplore(page: Page, max = 40) {
-  const up = page.getByRole("button", { name: "上へ" });
+  const up = page.locator('[data-phase="EXPLORE"]').getByRole("button", { name: "上へ" });
   for (let i = 0; i < max; i++) {
     if (await up.isVisible()) return true;
-    const next = page.getByRole("button", { name: "▶ つぎへ" });
     const choice = page.locator("button.text-left:not([disabled])").first();
     if (await choice.isVisible()) await choice.click();
-    else if (await next.isVisible()) await next.click();
     else if (await page.getByRole("button", { name: "とじる" }).isVisible()) return false;
     else if (await logBox(page).isVisible()) await logBox(page).click();
     else await page.waitForTimeout(700); // 問いの切り替わり中など、押せる物が無い間は待つ

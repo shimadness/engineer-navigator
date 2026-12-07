@@ -102,6 +102,11 @@ export function DungeonStage(props: {
   chest?: NonNullable<BattleLog["chest"]>;
   /** 歩いてよいか（探索中で、文字送り・通信の最中でない） */
   canMove: boolean;
+  /**
+   * 歩けないときに押された（結果を読んでいる間など）。true を返したら、歩けるようになったところで
+   * その押した所へ歩く（結果を閉じてすぐ歩き出す。押したのが空振りにならない）
+   */
+  onResume?: () => boolean;
   /** 歩く道が決まった（サーバーへ送る）。道は今いるマスを含まない。tap = 舞台を押して決めた（行き先に印を出す） */
   onWalk: (path: Cell[], tap: boolean) => void;
   /** 壁にぶつかった */
@@ -110,7 +115,7 @@ export function DungeonStage(props: {
   children?: ReactNode;
   ref?: Ref<DungeonStageHandle>;
 }) {
-  const { map, foe, floorKey, floor, avatarSprite, chest, canMove, onWalk, onBump, className, children, ref } = props;
+  const { map, foe, floorKey, floor, avatarSprite, chest, canMove, onResume, onWalk, onBump, className, children, ref } = props;
   const stage = useRef<StageControl>(null);
   const boxRef = useRef<HTMLDivElement>(null);
   // サーバーの状態が変わったら（歩き終えて取り込んだ・階が変わった）、表示の位置をそこに合わせる
@@ -398,15 +403,24 @@ export function DungeonStage(props: {
 
   // ---- タップ・十字ボタン ----
   /** 押した所へ歩く。行き先が無い（壁・見えていない所の奥）ときは何もしない */
+  // 結果を閉じている間に押された所（閉じ終えて歩けるようになったら歩く）
+  const pending = useRef<{ go: Cell } | { screen: 0 | 1 | 2 | 3; long: boolean } | null>(null);
   const goTo = (target: Cell | null) => {
     if (!target) return;
     if (walkRef.current) return reroute(walkRef.current, target);
-    if (!canMove) return;
+    if (!canMove) {
+      if (onResume?.()) pending.current = { go: target };
+      return;
+    }
     const path = routeTo(map, atRef.current, target, seen, stopAt);
     if (path?.length) onWalk(path, true);
   };
   const step = (screen: 0 | 1 | 2 | 3, long = false) => {
-    if (!canMove || walkRef.current) return;
+    if (walkRef.current) return;
+    if (!canMove) {
+      if (onResume?.()) pending.current = { screen, long };
+      return;
+    }
     const f = screenToFacing(screen, stage.current?.dir() ?? dir);
     const [dx, dy] = DIRS[f];
     let [x, y] = atRef.current;
@@ -427,6 +441,17 @@ export function DungeonStage(props: {
     } while (isOpen(map, x + dx, y + dy) && path.length < 20);
     onWalk(path, false);
   };
+
+  const runPending = useEffectEvent(() => {
+    const p = pending.current;
+    pending.current = null;
+    if (!p) return;
+    if ("go" in p) goTo(p.go);
+    else step(p.screen, p.long);
+  });
+  useEffect(() => {
+    if (canMove && pending.current) runPending();
+  }, [canMove]);
 
   useImperativeHandle(ref, () => ({
     step,
@@ -490,9 +515,12 @@ export function DungeonStage(props: {
           const it = layout.items.find((i) => i.id === id);
           if (it) goTo(sceneToCell(n, it.x, it.y));
         }}
-        // 歩いている主役を押したら止まる（送った所まで歩いて止まる）
-        onActorTap={(id) => {
-          if (id === "hero" && walkRef.current) reroute(walkRef.current, "stop");
+        // 歩いている主役を押したら止まる（送った所まで歩いて止まる）。立っている主役は、頭が奥のマスにかかるので
+        // 指の下の床へ歩く（自分のマスなら何もしない）
+        onActorTap={(id, p) => {
+          if (id !== "hero") return;
+          if (walkRef.current) reroute(walkRef.current, "stop");
+          else goTo(tapGoal(map, seen, p));
         }}
       >
         <Automap map={map} seen={seen} at={at} dir={dir} />

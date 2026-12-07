@@ -937,6 +937,8 @@ body::before {
   position: absolute;
   inset: 0;
   z-index: 5;
+  /* 見せるだけ。開けている間に押した所は下の舞台へ通す（そのマスへ歩き出す） */
+  pointer-events: none;
   display: flex;
   flex-direction: column;
   align-items: center;

@@ -593,3 +593,11 @@ export function doNext(s: DiveState): DiveState {
   st.phase = "EXPLORE";
   return st;
 }
+
+/**
+ * 結果を読んでいる（EVENT）ところで、歩く・帰るが来た → 先に探索へ戻す（「つぎへ」は押さなくてよい）。
+ * 結果の出来事はもう解決済みなので、戻すだけで何も起きない。EVENT でなければそのまま
+ */
+export function resumeFromEvent(s: DiveState): DiveState {
+  return s.phase === "EVENT" && s.map ? doNext(s) : s;
+}
