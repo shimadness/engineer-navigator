@@ -196,6 +196,33 @@ export function routeAt(pts: RoutePt[], s: number): { x: number; y: number; dx: 
 }
 
 // ---------------------------------------------------------------------------
+// 通りすがりの犬（環境イベント "inu"）。2D は画面の横を流れるが、3D では島の一周の道を向こうから歩いてきて、
+// ペットの横をすれ違い、うしろへ去っていく（道の上なので木や建物を突き抜けない）
+// ---------------------------------------------------------------------------
+
+/** 犬の歩く速さ（ボクセル / 秒）・現れる所と消える所（ペットの前後の道のり）・道のまん中から外へずらす幅 */
+export const PASSER = { speed: 11, ahead: 60, off: 2.5 } as const;
+
+/**
+ * 犬の位置。from = 現れたときのペットの道のり、t = 現れてからの秒。
+ * 道を逆向きに歩く（向かい合ってすれ違う）。gone = 歩き終えた（ペットのうしろ ahead まで来た）
+ */
+export function passerAt(route: RoutePt[], from: number, t: number) {
+  const s = from + PASSER.ahead - PASSER.speed * t;
+  const p = routeAt(route, s);
+  const d = Math.hypot(p.x, p.y) || 1;
+  return {
+    s,
+    x: p.x + (p.x / d) * PASSER.off,
+    y: p.y + (p.y / d) * PASSER.off,
+    /** 進む向き（道の向きの逆） */
+    dx: -p.dx,
+    dy: -p.dy,
+    gone: s < from - PASSER.ahead,
+  };
+}
+
+// ---------------------------------------------------------------------------
 // 島の並べ方（区間 1 つ = 島 1 周）
 // ---------------------------------------------------------------------------
 
@@ -669,6 +696,26 @@ function mailbox(): [Vox, Palette] {
   return [v, [null, "#ff5d6c", "#8a5a40", "#fff1d6"]];
 }
 
+function dog(): [Vox, Palette] {
+  // 通りすがりの犬（頭が +y ＝ 正面。進む向きへ向けて置く）。短い足・立ち耳・巻いたしっぽの、茶色の柴っぽい子
+  const v = new Vox(9, 18, 14);
+  for (const x of [1, 6]) for (const y of [3, 10]) v.box(x, y, 0, x + 1, y + 1, 2, 2);
+  v.blob(4.5, 7.5, 5.4, 3.6, 5.6, 2.6, 1, 2.4);
+  v.blob(4.5, 7, 4.2, 2.3, 4, 1.3, 3, 2); // おなか
+  v.blob(4.5, 13.5, 8.5, 3.4, 3.2, 3, 1, 2.2);
+  v.box(3, 15, 6, 5, 16, 7, 3); // 口もと
+  v.set(4, 17, 7, 4, 1); // 鼻
+  for (const x of [2, 6]) {
+    v.box(x, 12, 11, x + 1, 13, 12, 2); // 立ち耳
+    v.set(x === 2 ? 2 : 7, 12, 13, 2);
+  }
+  v.paint(3, 9, 4);
+  v.paint(6, 9, 4);
+  v.box(4, 0, 6, 4, 1, 9, 1); // しっぽ（立てて、背中へ巻く）
+  v.box(4, 1, 10, 4, 3, 10, 3);
+  return [v, [null, "#c98a52", "#8a5a34", "#fbeed3", "#12235f"]];
+}
+
 /** 小物の形（gen:wp:<形>:<引数>）。島に新しい物が要るときはここに 1 つ足す */
 const PROPS: Record<string, (args: number[]) => [Vox, Palette]> = {
   tree: ([s]) => tree(s ?? 1),
@@ -687,6 +734,7 @@ const PROPS: Record<string, (args: number[]) => [Vox, Palette]> = {
   bldg: ([w, d, h, k]) => building(w, d, h, k),
   planter: ([s]) => planter(s ?? 1),
   mailbox: () => mailbox(),
+  dog: () => dog(),
 };
 
 /** 2D の文字マップ（prop-maps.ts）→ ふっくらした立体。scale 倍に引き伸ばしてから起こす */

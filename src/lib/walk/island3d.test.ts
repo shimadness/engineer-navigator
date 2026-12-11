@@ -6,6 +6,8 @@ import {
   genWalkVox,
   islandLayout,
   islandRoute,
+  PASSER,
+  passerAt,
   pathR,
   routeAt,
   routeLength,
@@ -76,5 +78,24 @@ describe("おさんぽの島（3D）", () => {
 
   it("2D の小物はどれも立体に起こせる（残りのビオームで使う）", () => {
     for (const name of Object.keys(PROP_MAPS)) expect(genWalkVox(`gen:sprite:${name}:2`), name).not.toBeNull();
+  });
+
+  it("通りすがりの犬: 道の上を向こうから歩いてきて、ペットの横をすれ違い、うしろへ去る", () => {
+    const r = islandRoute();
+    const from = 100;
+    expect(genWalkVox("gen:wp:dog")).not.toBeNull();
+    const a = passerAt(r, from, 0);
+    expect(a.s).toBeGreaterThan(from); // 前から来る
+    expect(a.gone).toBe(false);
+    // 途中はずっと道の上（道のまん中から外へ PASSER.off だけ）
+    for (let t = 0; t < (PASSER.ahead * 2) / PASSER.speed; t += 0.25) {
+      const q = passerAt(r, from, t);
+      const p = routeAt(r, q.s);
+      expect(Math.hypot(q.x - p.x, q.y - p.y)).toBeCloseTo(PASSER.off, 3);
+      expect(Math.hypot(q.x, q.y)).toBeLessThan(ISLE.R - 6);
+      // 進む向きは道の向きの逆
+      expect(q.dx * p.dx + q.dy * p.dy).toBeLessThan(0);
+    }
+    expect(passerAt(r, from, (PASSER.ahead * 2) / PASSER.speed + 0.1).gone).toBe(true);
   });
 });

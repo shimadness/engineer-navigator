@@ -6,6 +6,7 @@
 //   一周して道しるべに戻ると、丸く暗転して次の島へ（3D の島がまだ無いビオームは飛ばす）。
 // 足あとが一周の道に残るので、どこまで歩いたかが見て分かる。
 // 天気の粒と、流れ星・鳥・ハートなどの演出は、2D と同じ 320x180 の絵を上に重ねて描く（fx.ts）。
+// ただし通りすがりの犬だけは、重ねた絵だと島の外や木の上を横切ってしまうので、3D の犬が島の道を歩いてすれ違う（island3d.ts の passerAt）。
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { StageScene, type StageControl } from "@/components/stage-scene";
@@ -34,8 +35,10 @@ import {
   WALK_SPEED_3D,
   genWalkVox,
   islandLayout,
+  passerAt,
   routeAt,
 } from "@/lib/walk/island3d";
+import { faceOf } from "@/lib/stack/scene";
 import type { TimeBucket, WeatherBucket } from "@/lib/walk/mutter";
 import { isStatic } from "@/components/stack-sprite";
 import { drawFx, type Fx } from "./fx";
@@ -44,6 +47,8 @@ const EVENT_PAUSE_MS = 4800;
 const PET_PAUSE_MS = 2600;
 const AMBIENT_FIRST_MS = 45000;
 const AMBIENT_GAP_MS = 100000;
+/** 通りすがりの犬が、ペットとの道のりがこれより近づいたら立ち止まって ひとこと */
+const PASSER_NEAR = 14;
 /** 生き物のイベントは動きで応える（2D と同じ） */
 const TRIG = ["koumori", "hato", "batta", "gyogun", "kanketsusen"];
 
@@ -89,6 +94,8 @@ export function WalkIsland(props: {
   const [startDir, setStartDir] = useState(1);
   const [intro, setIntro] = useState<{ x: number; y: number; z: number } | undefined>(undefined);
   const [opened, setOpened] = useState<string[]>([]);
+  // 通りすがりの犬が島に出ているか（出ていない間は描かない。位置は毎コマ control.place で動かす）
+  const [dogOn, setDogOn] = useState(false);
   const [at0] = useState(() => {
     if (typeof window === "undefined") return 0;
     const v = Number(new URLSearchParams(window.location.search).get("at"));
@@ -144,9 +151,13 @@ export function WalkIsland(props: {
       followK: window.innerWidth < 640 ? 0.8 : 0.4,
       trail: { id: "pet", color: lay.foot },
       sky: bandsCss(sky),
-      items: [...lay.items.map((it) => (opened.includes(it.id) && AFTER_EVENT[it.src] ? { ...it, src: AFTER_EVENT[it.src] } : it)), pet],
+      items: [
+        ...lay.items.map((it) => (opened.includes(it.id) && AFTER_EVENT[it.src] ? { ...it, src: AFTER_EVENT[it.src] } : it)),
+        { id: "dog", src: "gen:wp:dog", x: 0, y: 0, shadow: 3, hidden: !dogOn },
+        pet,
+      ],
     };
-  }, [lay, props.petVox, props.temper, props.speedMul, props.time, startDir, opened, at0]);
+  }, [lay, props.petVox, props.temper, props.speedMul, props.time, startDir, opened, at0, dogOn]);
 
   // ---- 歩いた道のりを見て、出会い・一周・演出を進める ----
   useEffect(() => {
@@ -159,7 +170,11 @@ export function WalkIsland(props: {
     let footY = -1,
       headH = 0,
       narrow = false;
-    let nextAmbientAt = performance.now() + AMBIENT_FIRST_MS + Math.random() * 30000;
+    // ?ambient=<id> で最初の環境イベントをすぐ・その種類に（見た目の確認・撮影用）
+    const forceAmbient = new URLSearchParams(window.location.search).get("ambient");
+    let nextAmbientAt = performance.now() + (forceAmbient ? 1500 : AMBIENT_FIRST_MS + Math.random() * 30000);
+    /** 通りすがりの犬（島の道を向こうから歩いてくる）。from = 現れたときのペットの道のり */
+    let dog: { from: number; t0: number; line: string; pause: boolean; met: boolean } | null = null;
     const fx: Fx[] = [];
     const still = isStatic();
     const g = fxRef.current?.getContext("2d") ?? null;
@@ -226,11 +241,37 @@ export function WalkIsland(props: {
               (!ev.time || ev.time.includes(p.time)) &&
               (!ev.weather || ev.weather.includes(p.weather)),
           );
+          const forced = forceAmbient ? cands.find((e) => e.id === forceAmbient) : undefined;
           if (cands.length > 0) {
-            const ev = cands[hash(now | 0) % cands.length];
-            p.onEvent?.(ev.lines[hash((now | 0) * 7) % ev.lines.length]);
-            if (ev.pause) c.hold("pet", EVENT_PAUSE_MS);
-            fx.push({ kind: ev.id, born: now });
+            const ev = forced ?? cands[hash(now | 0) % cands.length];
+            const line = ev.lines[hash((now | 0) * 7) % ev.lines.length];
+            if (ev.id === "inu") {
+              // 犬は 3D の島の道を歩かせる（2D の重ね絵だと島の外・木の上を横切ってしまう）。ひとことは すれ違うときに
+              if (!dog) {
+                dog = { from: d, t0: now, line, pause: !!ev.pause, met: false };
+                setDogOn(true);
+              }
+            } else {
+              p.onEvent?.(line);
+              if (ev.pause) c.hold("pet", EVENT_PAUSE_MS);
+              fx.push({ kind: ev.id, born: now });
+            }
+          }
+        }
+        // 通りすがりの犬: 道を逆向きに歩いて、ペットの横をすれ違う
+        if (dog) {
+          const q = passerAt(lay.route, dog.from, (now - dog.t0) / 1000);
+          if (q.gone) {
+            dog = null;
+            c.place("dog", null);
+            setDogOn(false);
+          } else {
+            c.place("dog", { x: q.x, y: q.y, face: faceOf(q.dx, q.dy), lift: Math.floor(now / 130) % 2 });
+            if (!dog.met && Math.abs(q.s - d) < PASSER_NEAR) {
+              dog.met = true;
+              p.onEvent?.(dog.line);
+              if (dog.pause) c.hold("pet", EVENT_PAUSE_MS);
+            }
           }
         }
         // 一周した: 道しるべの前で丸く暗転 → 次の島へ
@@ -243,6 +284,7 @@ export function WalkIsland(props: {
             setStartDir(dir);
             setIntro({ x: st.x, y: st.y, z: ISLE_GROUND_Z + 8 });
             setOpened([]);
+            setDogOn(false);
             setSeg((s) => builtFrom((s ?? 0) + 1));
           });
         }
